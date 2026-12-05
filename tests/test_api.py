@@ -55,3 +55,17 @@ def test_startup_fails_stuck_documents(registry, monkeypatch):
     with TestClient(api.app):  # entering the context runs the startup hook
         pass
     assert registry.get(doc_id, "alice")["error"] == "interrupted by restart"
+
+
+def test_reupload_same_filename_replaces(client, store, embedder):
+    h = {"X-User-Id": "alice"}
+    ids = []
+    for _ in range(2):
+        r = client.post("/workspaces/w1/documents", headers=h,
+                        files={"file": ("n.md", b"# Hi\nunique searchable words")})
+        ids.append(r.json()["id"])
+        _wait(client, ids[-1], "alice")
+    assert ids[0] == ids[1]
+    hits = store.search(user_id="alice", workspace="w1",
+                        query_vector=embedder.embed_query("searchable"), top_k=10)
+    assert len(hits) == 1

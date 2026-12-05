@@ -18,9 +18,12 @@ def is_url(source: str) -> bool:
     return source.startswith(("http://", "https://"))
 
 
-def register_source(registry: DocumentRegistry, *, user_id: str, workspace: str, source: str) -> str:
-    """Create the status row (status=processing) and return its id immediately."""
-    name = source if is_url(source) else Path(source).name
+def register_source(registry: DocumentRegistry, *, user_id: str, workspace: str, source: str,
+                    name: str | None = None) -> str:
+    """Create (or reset) the status row to 'processing' and return its id immediately.
+    `name` is the identity of the document (original file name or URL); re-registering the
+    same name replaces the previous version."""
+    name = name or (source if is_url(source) else Path(source).name)
     return registry.create(user_id, workspace, name, source)
 
 
@@ -32,12 +35,12 @@ def process_document(doc_id: str, *, user_id: str, workspace: str, registry: Doc
         return
     try:
         source = doc["source"]
+        store.delete_document(doc_id)  # drop the old version first: a failed re-ingest leaves no stale chunks
         sections = load_url(source) if is_url(source) else load_file(Path(source))
         chunks = chunk_sections(sections, settings.chunk_size, settings.chunk_overlap)
         if not chunks:
             raise LoadError("No text left after cleaning")
         vectors = embedder.embed_documents([c.text for c in chunks])
-        store.delete_document(doc_id)
         store.add_chunks(user_id=user_id, workspace=workspace, doc_id=doc_id,
                          file_name=doc["name"], chunks=chunks, vectors=vectors)
         registry.mark_ready(doc_id, len(chunks))

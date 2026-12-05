@@ -5,7 +5,7 @@ flow: processing -> ready | failed (with a human-readable reason).
 """
 import sqlite3
 import threading
-import uuid
+import hashlib
 from datetime import datetime, timezone
 
 PROCESSING, READY, FAILED = "processing", "ready", "failed"
@@ -36,11 +36,17 @@ class DocumentRegistry:
             self.conn.execute(_SCHEMA)
             self.conn.commit()
 
+    @staticmethod
+    def make_id(user_id: str, workspace: str, name: str) -> str:
+        """Stable id: the same file name in the same user+workspace always maps to the same
+        document, so re-ingesting REPLACES the old version instead of adding a copy."""
+        return hashlib.sha256("|".join([user_id, workspace, name]).encode()).hexdigest()[:32]
+
     def create(self, user_id: str, workspace: str, name: str, source: str) -> str:
-        doc_id = uuid.uuid4().hex
+        doc_id = self.make_id(user_id, workspace, name)
         with self.lock:
             self.conn.execute(
-                "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO documents VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (doc_id, user_id, workspace, name, source, PROCESSING, None, 0, _now(), _now()))
             self.conn.commit()
         return doc_id

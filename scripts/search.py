@@ -3,6 +3,7 @@
     python scripts/search.py "what is overfitting?" --top-k 5
 """
 import argparse
+import textwrap
 import sys
 from pathlib import Path
 
@@ -24,7 +25,8 @@ def main() -> None:
                               query_vector=get_embedder().embed_query(a.query), top_k=a.top_k)
     for h in hits:
         where = f"page {h['page']}" if h["page"] else (h["section"] or "-")
-        print(f"{h['score']:.3f}  [{h['file_name']}, {where}]  {h['text'][:160]!r}")
+        print(f"{h['score']:.3f}  [{h['file_name']}, {where}]")
+        print(textwrap.indent(h["text"][:300], "    ") + "\n")
 
 
 if __name__ == "__main__":

@@ -49,10 +49,11 @@ async def upload(workspace: str, background: BackgroundTasks,
         dest = dest_dir / f"{uuid.uuid4().hex[:8]}_{Path(file.filename or 'upload').name}"
         with dest.open("wb") as f:
             shutil.copyfileobj(file.file, f)
-        source = str(dest)
+        source, name = str(dest), Path(file.filename or "upload").name
     else:
-        source = url
-    doc_id = register_source(get_registry(), user_id=x_user_id, workspace=workspace, source=source)
+        source, name = url, None
+    doc_id = register_source(get_registry(), user_id=x_user_id, workspace=workspace,
+                             source=source, name=name)
     background.add_task(_run, doc_id, x_user_id, workspace)
     return {"id": doc_id, "status": "processing"}
 

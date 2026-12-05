@@ -58,3 +58,13 @@ def test_status_is_private_to_owner(tmp_path, registry, store, embedder):
     doc_id = _ingest(p, registry, store, embedder, user="alice")
     assert registry.get(doc_id, "bob") is None
     assert registry.list("bob") == []
+
+
+def test_fail_interrupted_marks_only_processing_docs(registry):
+    stuck = register_source(registry, user_id="alice", workspace="w1", source="a.md")
+    done = register_source(registry, user_id="alice", workspace="w1", source="b.md")
+    registry.mark_ready(done, 3)
+    assert registry.fail_interrupted() == 1
+    d = registry.get(stuck, "alice")
+    assert d["status"] == "failed" and d["error"] == "interrupted by restart"
+    assert registry.get(done, "alice")["status"] == "ready"

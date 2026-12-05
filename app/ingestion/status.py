@@ -58,6 +58,16 @@ class DocumentRegistry:
     def mark_failed(self, doc_id: str, reason: str) -> None:
         self._update(doc_id, status=FAILED, error=reason)
 
+    def fail_interrupted(self) -> int:
+        """Called at startup: background tasks live in server memory, so anything still
+        'processing' when we boot was killed by a restart and would otherwise stay stuck forever."""
+        with self.lock:
+            cur = self.conn.execute(
+                "UPDATE documents SET status=?, error=?, updated_at=? WHERE status=?",
+                (FAILED, "interrupted by restart", _now(), PROCESSING))
+            self.conn.commit()
+        return cur.rowcount
+
     def get(self, doc_id: str, user_id: str) -> dict | None:
         """user_id is required so one user can never read another's document status."""
         with self.lock:

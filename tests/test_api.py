@@ -47,3 +47,11 @@ def test_other_user_cannot_see_document(client):
 
 def test_requires_exactly_one_source(client):
     assert client.post("/workspaces/w1/documents").status_code == 400
+
+
+def test_startup_fails_stuck_documents(registry, monkeypatch):
+    monkeypatch.setattr(api, "get_registry", lambda: registry)
+    doc_id = registry.create("alice", "w1", "x.md", "x.md")
+    with TestClient(api.app):  # entering the context runs the startup hook
+        pass
+    assert registry.get(doc_id, "alice")["error"] == "interrupted by restart"

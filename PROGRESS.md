@@ -46,3 +46,8 @@ Not a retrieval-quality measurement (that starts in Phase 2). Observed on this m
 ### What's left
 - Phase 1 basic RAG + citations; 2 evaluation; 3 hybrid + rerank; 4 LangGraph agent; 5 Graphiti memory; 6 product + deploy; 7 MCP server (stretch).
 - Known issues / shortcuts: Docker is not installed on this laptop, so Qdrant ran in embedded on-disk mode (`QDRANT_URL` empty in `.env`); `docker-compose.yml` is written but untested here. FastAPI `BackgroundTasks` run in-process, so a server restart mid-processing leaves a document stuck on `processing` (a startup cleanup is a later improvement). Scanned PDFs (no text layer) fail with a clear reason; OCR is not supported. URL ingestion was unit-tested only for blocking bad URLs, not against a live page. No login yet (placeholder header). The Groq key is not used until Phase 1.
+
+### Phase 0 follow-up fixes (2026-12-05)
+- **Restart issue fixed**: `DocumentRegistry.fail_interrupted()` (`app/ingestion/status.py`) runs from the FastAPI startup hook (`app/api/main.py`) and marks every document still `processing` as `failed` with reason "interrupted by restart". Documents already `ready` are untouched. Two new tests (registry-level and API-startup); `pytest`: 24 passed.
+- **Live URL test**: ingested https://en.wikipedia.org/wiki/Retrieval-augmented_generation through `scripts/ingest_folder.py --url ... --workspace urltest`: status `ready`, 24 chunks, page title captured as the section. Searching "what is retrieval-augmented generation" returned the intro chunk first (score 0.862). The "known issue" about stuck documents and untested URLs is now resolved.
+- Re-queueing (instead of failing) was not chosen: failing is simpler and the user can re-upload.

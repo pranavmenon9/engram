@@ -5,6 +5,7 @@ embed) runs in a background task and the client polls GET /documents/{id}.
 User identity is a placeholder X-User-Id header until JWT login in Phase 6.
 """
 import shutil
+from contextlib import asynccontextmanager
 import uuid
 from pathlib import Path
 
@@ -16,7 +17,13 @@ from app.ingestion.pipeline import process_document, register_source
 from app.ingestion.status import get_registry
 from app.ingestion.store import get_store
 
-app = FastAPI(title="Engram")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    get_registry().fail_interrupted()
+    yield
+
+
+app = FastAPI(title="Engram", lifespan=lifespan)
 
 
 def _run(doc_id: str, user_id: str, workspace: str) -> None:

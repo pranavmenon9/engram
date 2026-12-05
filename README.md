@@ -5,15 +5,20 @@ in the brain. Upload documents (PDF, Markdown, web URLs) into workspaces, ask qu
 answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) for the roadmap and
 [PROGRESS.md](PROGRESS.md) for what each phase delivered.
 
-**Status: Phase 0 (ingestion) done.** Question answering starts in Phase 1.
+**Status: Phase 1 (basic RAG with citations) done.** Evaluation starts in Phase 2.
 
-## Architecture (Phase 0)
+## Architecture (Phase 1)
 
 ```
  PDF / .md / URL ──► loader ──► clean + chunk ──► BGE embeddings (CPU) ──► Qdrant
         │                                                                   ▲
         └── status row in SQLite: processing → ready | failed(reason)       │
  search(user, workspace, query) ── always filtered by user_id + workspace ──┘
+
+ question ─► embed ─► top-5 chunks ─► Groq LLM (gpt-oss) ─► answer with [file, page]
+                          │                                  citations, or "I couldn't
+                          └── empty / no match ─────────────► find this in your documents"
+ Streamlit chat page  ──HTTP──►  FastAPI  (/ask, uploads, status)
 ```
 
 ## Setup
@@ -22,7 +27,7 @@ answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) fo
 conda create -n engram python=3.11 -y
 conda activate engram
 pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
-copy .env.example .env      # then add your GROQ_API_KEY (needed from Phase 1)
+copy .env.example .env      # then add your GROQ_API_KEY (free at console.groq.com)
 docker compose up -d        # Qdrant; or leave QDRANT_URL empty in .env to use embedded Qdrant
 ```
 
@@ -31,7 +36,8 @@ docker compose up -d        # Qdrant; or leave QDRANT_URL empty in .env to use e
 ```powershell
 python scripts/ingest_folder.py data/sample_docs
 python scripts/search.py "how to reduce overfitting"
-uvicorn app.api.main:app --reload     # upload API, docs at http://localhost:8000/docs
+uvicorn app.api.main:app --reload     # API, docs at http://localhost:8000/docs
+streamlit run ui/app.py               # chat page at http://localhost:8501 (needs the API running)
 pytest
 ```
 

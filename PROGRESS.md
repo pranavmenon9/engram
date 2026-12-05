@@ -59,3 +59,45 @@ Not a retrieval-quality measurement (that starts in Phase 2). Observed on this m
 - **Tests added** (25 passing): same file twice gives one document and one chunk; edited file replaces old content; same name for another user/workspace is separate; API re-upload replaces.
 - **Cleaned local data**: deleted `data/qdrant_local` and `data/engram.db` (derived data, fully rebuildable) and re-ingested `data/sample_docs` twice: 8 chunks and 4 document rows both times, and each search result now appears once. The earlier Wikipedia test workspace was dropped with it.
 - `scripts/search.py` prints chunk text with real line breaks; `embedder.py` uses `get_embedding_dimension()` (FutureWarning gone).
+
+## Phase 1: Basic RAG with citations (2026-12-06)
+### What was built
+- `app/rag/answer.py`: `ask()` = embed the question -> top-5 chunks for this user+workspace -> prompt the LLM -> answer with inline `[file, page]` citations. Each passage is shown to the model with its exact citation tag; afterwards the code checks every cited tag against the chunks really retrieved and drops invented ones. If the model replies with the fixed sentence "I couldn't find this in your documents." (or the workspace has no chunks, in which case the LLM is not called at all) the result is `found=false` with no citations. The system prompt also tells the model to treat passages as untrusted text.
+- `app/rag/llm.py`: small Groq wrapper (`complete(system, user)`), temperature 0, so tests can use a fake and Phase 4 can swap models.
+- `app/api/main.py`: new `POST /ask` (`{question, workspace, top_k}` -> `{answer, found, citations[]}`); 503 if the Groq key is missing.
+- `ui/app.py`: minimal Streamlit chat page (sidebar: user, workspace, upload or URL ingest with status, document list; main: chat with an expandable "Sources" panel per answer).
+- Config: `GROQ_MODEL_SMALL/LARGE` are now `openai/gpt-oss-20b` / `openai/gpt-oss-120b`, answers use the large one (`ANSWER_MODEL=large`). 11 new tests (34 total, all passing) with a fake LLM.
+
+### How to run / try it
+```
+conda activate engram
+uvicorn app.api.main:app --reload
+streamlit run ui/app.py        # then open http://localhost:8501
+pytest
+```
+Ingest first if you have not: `python scripts/ingest_folder.py data/sample_docs`. If you already have the API running, restart it so it picks up the new code and the key in `.env`. Embedded Qdrant allows only one running process at a time, so stop the API before running `scripts/search.py` or `ingest_folder.py`.
+
+### Results
+Not an evaluation (that is Phase 2): a live smoke test of 7 questions on the 3 sample documents, run by `python` against real Groq + BGE:
+- 4 answerable questions: all answered, each with the correct citation (overfitting.md > Overfitting; neural_networks.pdf, page 2; rag_notes.md > Chunking; overfitting.md > Cross-validation).
+- 3 unanswerable questions (capital of France, 2018 World Cup, "what learning rate should I use" which the docs only describe vaguely): all returned "I couldn't find this in your documents."
+- Latency about 0.4-1.0 s per question after warm-up; the very first question after a server start is slow (about a minute here) because the BGE model loads then.
+- Seven questions is far too few to claim quality. Hit rate, faithfulness etc. come in Phase 2.
+
+### Key concepts to understand
+- **RAG prompt**: the retrieved chunks are pasted into the prompt with the question, and the model is told to answer only from them. This grounds the answer in your documents instead of the model's memory.
+- **Citation checking**: asking the model to cite is not enough; models can invent sources. We give each chunk a tag, require the model to copy it, then keep only tags that match real retrieved chunks.
+- **Abstention ("I couldn't find this")**: a fixed refusal sentence makes the "not in the documents" case detectable in code. It is the first defence against hallucination; Phase 4 adds web fallback and grounding checks.
+- **Temperature 0**: removes randomness so the same question gives the same answer, which matters for evaluation later.
+- **Prompt injection basics**: document text is untrusted input. Marking it as data helps but is not a guarantee, which is why Phase 4 tests it properly.
+
+### Interview questions to practise
+- Walk through what happens between a user typing a question and seeing a cited answer.
+- How do you stop the model inventing citations, and what do you do if it does?
+- How does the system decide to say "I couldn't find this"? What are the failure modes (false refusals, false answers)?
+- Why is retrieved text a security risk, and what would you add beyond the system-prompt rule?
+- Why is the first request slow, and how would you fix it in production?
+
+### What's left
+- Phase 2 evaluation set + baseline; 3 hybrid search + reranking; 4 LangGraph agent + web fallback + router; 5 Graphiti memory; 6 login, deploy, Opik, CI; 7 MCP server (stretch).
+- Known issues / shortcuts: Groq retired `llama-3.x` for this account, so the gpt-oss models are used (check availability with the Groq models list if a model 404s). The citation check only recognises the exact `[file, page N]` / `[file, section]` form (full-width `【】` brackets are converted; a model that cites differently gets no citation chips, though the answer text still shows). The refusal relies on the LLM following the prompt, with no similarity-score threshold yet. The first request loads the embedding model (slow). Still no login; Docker/Qdrant server still untested. I removed a stray pasted command line from your `.env` (line 10) that python-dotenv could not parse.

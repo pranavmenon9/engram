@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     groq_api_key: str = ""
+    groq_model_small: str = "openai/gpt-oss-20b"
+    groq_model_large: str = "openai/gpt-oss-120b"
+    answer_model: str = "large"   # "small" or "large"; the Phase 4 router will choose per question
+    top_k: int = 5
     qdrant_url: str = ""          # empty -> embedded on-disk Qdrant
     qdrant_path: str = "data/qdrant_local"
     qdrant_collection: str = "engram_chunks"

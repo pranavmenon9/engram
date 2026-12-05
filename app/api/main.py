@@ -1,21 +1,25 @@
-"""FastAPI app for Phase 0: upload a file or URL, get status, list documents.
+"""FastAPI app: upload a file or URL, get status, list documents, ask questions (/ask).
 
 Uploads return immediately with status=processing; the heavy work (parse,
 embed) runs in a background task and the client polls GET /documents/{id}.
 User identity is a placeholder X-User-Id header until JWT login in Phase 6.
 """
 import shutil
-from contextlib import asynccontextmanager
 import uuid
+from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, UploadFile
+from pydantic import BaseModel
 
 from app.config import get_settings
 from app.ingestion.embedder import get_embedder
 from app.ingestion.pipeline import process_document, register_source
 from app.ingestion.status import get_registry
 from app.ingestion.store import get_store
+from app.rag.answer import ask as rag_ask
+from app.rag.llm import get_llm
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -69,3 +73,24 @@ def get_document(doc_id: str, x_user_id: str = Header("demo-user")):
 @app.get("/workspaces/{workspace}/documents")
 def list_documents(workspace: str, x_user_id: str = Header("demo-user")):
     return get_registry().list(x_user_id, workspace)
+
+
+class AskRequest(BaseModel):
+    question: str
+    workspace: str = "default"
+    top_k: int | None = None
+
+
+@app.post("/ask")
+def ask(req: AskRequest, x_user_id: str = Header("demo-user")):
+    """Answer from the caller's own documents only (user_id comes from the header)."""
+    if not req.question.strip():
+        raise HTTPException(400, "Question is empty")
+    try:
+        llm = get_llm()
+    except RuntimeError as e:  # e.g. missing GROQ_API_KEY
+        raise HTTPException(503, str(e))
+    result = rag_ask(req.question, user_id=x_user_id, workspace=req.workspace,
+                     store=get_store(), embedder=get_embedder(), llm=llm,
+                     top_k=req.top_k or get_settings().top_k)
+    return asdict(result)

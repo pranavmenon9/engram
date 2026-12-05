@@ -1,0 +1,27 @@
+"""Central settings, read from environment / .env.
+
+Why: every tunable (models, chunk size, DB location) lives in one place so
+later phases can swap models or storage without touching pipeline code.
+"""
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    groq_api_key: str = ""
+    qdrant_url: str = ""          # empty -> embedded on-disk Qdrant
+    qdrant_path: str = "data/qdrant_local"
+    qdrant_collection: str = "engram_chunks"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    chunk_size: int = 1000        # characters
+    chunk_overlap: int = 150
+    sqlite_path: str = "data/engram.db"
+    upload_dir: str = "data/uploads"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

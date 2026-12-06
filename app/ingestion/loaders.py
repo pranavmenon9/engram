@@ -6,6 +6,7 @@ every chunk can later be cited as [file, page].
 import ipaddress
 import re
 import socket
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -22,7 +23,18 @@ class LoadError(Exception):
     """Raised with a human-readable reason; it is stored as the file's failure reason."""
 
 
+# PyMuPDF is not thread-safe: two uploads parsed at once (background tasks, thread pool)
+# can crash with "SystemError: error return without exception set". Parsing is quick;
+# the slow part (embedding) stays parallel, so we only serialise this step.
+_PDF_LOCK = threading.Lock()
+
+
 def load_pdf(path: Path) -> list[Section]:
+    with _PDF_LOCK:
+        return _load_pdf(path)
+
+
+def _load_pdf(path: Path) -> list[Section]:
     import pymupdf  # PyMuPDF
 
     try:

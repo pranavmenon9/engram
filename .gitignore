@@ -9,3 +9,10 @@ data/uploads/*
 data/engram.db
 *.db
 .claude/settings.local.json
+
+# evaluation corpus: raw documents stay local (copyright/privacy); the golden set is committed
+eval/corpus/*
+!eval/corpus/.gitkeep
+data/qdrant_eval/
+eval/results/*_DRYRUN.json
+eval/pilot*.jsonl

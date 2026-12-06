@@ -46,3 +46,20 @@ def test_unsupported_extension(tmp_path):
 def test_url_blocks_local_and_non_http(url):
     with pytest.raises(LoadError):
         load_url(url)
+
+
+def test_pdf_loading_is_safe_from_many_threads(tmp_path):
+    """Regression: parallel PDF parsing used to crash PyMuPDF during corpus ingestion."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    paths = []
+    for i in range(8):
+        p = tmp_path / f"d{i}.pdf"
+        doc = pymupdf.open()
+        for n in range(6):
+            doc.new_page().insert_text((72, 72), f"document {i} page {n} " * 20)
+        doc.save(p)
+        paths.append(p)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(load_file, paths * 3))
+    assert all(len(r) == 6 for r in results)

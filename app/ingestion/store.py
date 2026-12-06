@@ -78,7 +78,7 @@ class VectorStore:
         res = self.client.query_points(
             self.collection, query=query_vector, query_filter=flt, limit=top_k, with_payload=True
         )
-        return [{"score": p.score, **p.payload} for p in res.points]
+        return [{"score": p.score, "chunk_id": str(p.id), **p.payload} for p in res.points]
 
 
 @lru_cache

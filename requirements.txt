@@ -11,3 +11,7 @@ httpx>=0.27
 pytest>=8.0
 groq>=0.11
 streamlit>=1.35
+ragas>=0.4
+langchain-groq>=1.0
+langchain-huggingface>=1.0
+rapidfuzz>=3.0

@@ -16,6 +16,7 @@ class GroqLLM:
             raise RuntimeError("GROQ_API_KEY is empty - add it to .env")
         self.client = Groq(api_key=api_key)
         self.model = model
+        self.prompt_tokens = self.completion_tokens = 0  # running totals, used by the evaluation
 
     def complete(self, system: str, user: str) -> str:
         resp = self.client.chat.completions.create(
@@ -24,6 +25,9 @@ class GroqLLM:
             reasoning_effort="low",  # gpt-oss models 'think' first; low keeps latency and tokens small
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         )
+        if resp.usage:
+            self.prompt_tokens += resp.usage.prompt_tokens
+            self.completion_tokens += resp.usage.completion_tokens
         return resp.choices[0].message.content or ""
 
 

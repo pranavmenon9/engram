@@ -1,0 +1,33 @@
+{
+  "_note": "Public documents for the evaluation corpus. `python scripts/build_corpus.py` downloads them into eval/corpus/ (git-ignored). arxiv = PDF from arxiv.org/pdf/<id>; web = page text extracted to Markdown.",
+  "arxiv": [
+    "1706.03762", "1810.04805", "2005.11401", "2106.09685", "2005.14165", "2201.11903",
+    "2210.03629", "2310.11511", "2401.15884", "2403.14403", "1412.6980", "1502.03167",
+    "1512.03385", "1301.3781", "2302.13971", "2307.09288", "2203.02155", "1409.0473",
+    "1406.2661", "1312.6114", "2010.11929", "2103.00020", "2001.08361", "2203.15556",
+    "2212.08073", "2305.18290", "2309.15217", "2312.10997", "2004.04906", "2104.08663",
+    "1908.10084", "2309.07597", "1207.0580", "1409.1556"
+  ],
+  "web": [
+    "https://en.wikipedia.org/wiki/Overfitting",
+    "https://en.wikipedia.org/wiki/Gradient_descent",
+    "https://en.wikipedia.org/wiki/Backpropagation",
+    "https://en.wikipedia.org/wiki/Convolutional_neural_network",
+    "https://en.wikipedia.org/wiki/Recurrent_neural_network",
+    "https://en.wikipedia.org/wiki/Reinforcement_learning",
+    "https://en.wikipedia.org/wiki/Support_vector_machine",
+    "https://en.wikipedia.org/wiki/Random_forest",
+    "https://en.wikipedia.org/wiki/Regularization_(mathematics)",
+    "https://en.wikipedia.org/wiki/Cross-validation_(statistics)",
+    "https://en.wikipedia.org/wiki/Large_language_model",
+    "https://en.wikipedia.org/wiki/Word_embedding",
+    "https://en.wikipedia.org/wiki/Okapi_BM25",
+    "https://en.wikipedia.org/wiki/Principal_component_analysis",
+    "https://en.wikipedia.org/wiki/K-means_clustering",
+    "https://scikit-learn.org/stable/modules/cross_validation.html",
+    "https://scikit-learn.org/stable/modules/tree.html",
+    "https://scikit-learn.org/stable/modules/ensemble.html",
+    "https://scikit-learn.org/stable/modules/clustering.html",
+    "https://scikit-learn.org/stable/modules/linear_model.html"
+  ]
+}

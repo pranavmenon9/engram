@@ -36,6 +36,7 @@ class Answer:
     answer: str
     found: bool
     citations: list[Citation] = field(default_factory=list)
+    retrieved: list[dict] = field(default_factory=list)  # every chunk shown to the model (for evaluation)
 
 
 def source_tag(hit: dict) -> str:
@@ -84,5 +85,5 @@ def ask(question: str, *, user_id: str, workspace: str, store, embedder, llm,
     user_prompt = f"Passages:\n{build_context(hits)}\n\nQuestion: {question}"
     text = normalize_brackets(llm.complete(SYSTEM_PROMPT, user_prompt).strip())
     if text.startswith("I couldn't find this"):
-        return Answer(NOT_FOUND, found=False)
-    return Answer(text, found=True, citations=extract_citations(text, hits))
+        return Answer(NOT_FOUND, found=False, retrieved=hits)
+    return Answer(text, found=True, citations=extract_citations(text, hits), retrieved=hits)

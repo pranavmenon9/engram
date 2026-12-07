@@ -5,7 +5,7 @@ in the brain. Upload documents (PDF, Markdown, web URLs) into workspaces, ask qu
 answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) for the roadmap and
 [PROGRESS.md](PROGRESS.md) for what each phase delivered.
 
-**Status: Phase 1 (basic RAG with citations) done.** Evaluation starts in Phase 2.
+**Status: Phase 2 (evaluation set and baseline) done.** Hybrid search and reranking come in Phase 3.
 
 ## Architecture (Phase 1)
 
@@ -43,4 +43,29 @@ pytest
 
 ## Results
 
-Not measured yet (evaluation starts in Phase 2).
+Baseline = Phase 1 pipeline (BGE-small dense search, top-5, chunks of 1000 characters, no reranker).
+Evaluated on 54 public documents (34 arXiv papers, 15 Wikipedia pages, 5 scikit-learn guides) with
+159 hand-reviewed questions. Re-run with `python eval/run_eval.py`; raw numbers in
+`eval/results/baseline.json`.
+
+**Retrieval** (all 135 answerable questions, no LLM involved)
+
+| Question type | n | hit@5 | MRR | doc hit@5 | all gold passages @5 |
+|---|---|---|---|---|---|
+| single-document | 95 | 0.821 | 0.664 | 0.937 | n/a |
+| multi-document | 40 | 0.900 | 0.770 | 1.000 | 0.350 |
+| all answerable | 135 | 0.844 | 0.695 | 0.956 | n/a |
+
+**Answering** (gpt-oss-20b; a random sample of 25 answerable questions plus all 24 unanswerable ones)
+
+| Metric | Value |
+|---|---|
+| Latency per question (mean / median / p95) | 11.0 s / 12.1 s / 15.2 s |
+| Tokens per question (mean) | 1,614 |
+| Answers that carry a citation (answerable) | 72% (n=25) |
+| False refusals (answerable but refused) | 16% (n=25) |
+| Correct refusals on unanswerable questions | 83% (n=24) |
+| RAGAS faithfulness / answer relevancy | 0.917 / 0.947 (judged on only n=8) |
+
+The answering numbers rest on small samples (one question moves them by several points), so treat
+them as a rough baseline. Cost is $0 (free-tier Groq, local embeddings).

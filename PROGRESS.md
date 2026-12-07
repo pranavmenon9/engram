@@ -101,3 +101,48 @@ Not an evaluation (that is Phase 2): a live smoke test of 7 questions on the 3 s
 ### What's left
 - Phase 2 evaluation set + baseline; 3 hybrid search + reranking; 4 LangGraph agent + web fallback + router; 5 Graphiti memory; 6 login, deploy, Opik, CI; 7 MCP server (stretch).
 - Known issues / shortcuts: Groq retired `llama-3.x` for this account, so the gpt-oss models are used (check availability with the Groq models list if a model 404s). The citation check only recognises the exact `[file, page N]` / `[file, section]` form (full-width `【】` brackets are converted; a model that cites differently gets no citation chips, though the answer text still shows). The refusal relies on the LLM following the prompt, with no similarity-score threshold yet. The first request loads the embedding model (slow). Still no login; Docker/Qdrant server still untested. I removed a stray pasted command line from your `.env` (line 10) that python-dotenv could not parse.
+
+## Phase 2: Evaluation set and baseline (2026-12-07)
+### What was built
+- **Evaluation corpus**: 54 public documents (34 arXiv papers, 15 Wikipedia pages, 5 scikit-learn guide pages), listed in `eval/corpus_manifest.json` and downloaded by `scripts/build_corpus.py`. Ingested into a separate eval store (`data/qdrant_eval`, `data/engram_eval.db`, about 4,667 chunks) so demo data is never touched. `eval/common.py` points everything at that store.
+- **Question generator** (`eval/generate_questions.py`, rate limiting in `eval/llm_util.py`): writes questions from corpus chunks. Three kinds: single-document (110), multi-document from pairs of similar chunks in different documents (40), and unanswerable (25: 12 off-topic, 13 near-miss). 175 candidates are saved in `eval/candidates.jsonl`, with the generating model recorded on each.
+- **Review page** (`eval/review.py`): Streamlit page where Pranav approves, edits or rejects each question against its source passage, with a "Search the corpus" button to confirm an unanswerable question really is unanswerable. Output: `eval/golden_set.json`.
+- **Evaluation script** (`eval/run_eval.py`, metrics in `eval/metrics.py`): retrieval metrics on all approved answerable questions; answering metrics and optional RAGAS judging on a sample.
+- **Bug fix found along the way**: PyMuPDF is not thread-safe, so parallel ingestion crashed on the BERT PDF. PDF parsing is now serialised with a lock, with a regression test.
+- **Choice made, with evidence**: the RAGAS test-set generator was tried first on 9 questions (`eval/ragas_pilot.py`): 11.1 min, 109,460 tokens, and many questions were not self-contained, one came from a reference list, and multi-hop ones joined unrelated papers. My own generator made 16 questions in 2.1 min with about 12K tokens, so I used it.
+
+### How to run / try it
+- `python scripts/build_corpus.py` then `python eval/ingest_corpus.py` (build and ingest the corpus)
+- `python eval/generate_questions.py` (candidates), `streamlit run eval/review.py` (review by hand)
+- `python eval/run_eval.py --retrieval-only` (fast, no LLM)
+- Full baseline as run here (PowerShell): `$env:ANSWER_MODEL="small"; python eval/run_eval.py --name baseline --answer-sample 25 --judge 8 --judge-model openai/gpt-oss-20b`
+
+### Results
+Golden set after review: 160 of 175 candidates were reviewed by hand; 159 approved (95 single-document, 40 multi-document, 24 unanswerable), 1 rejected. The other 15 were not reviewed and are not used.
+
+Baseline (dense search, BGE-small, top-5), from `eval/results/baseline.json`:
+- Retrieval, 135 answerable questions: hit@5 0.844, MRR 0.695, document-level hit@5 0.956. Single-document (95): hit@5 0.821, MRR 0.664. Multi-document (40): hit@5 0.900, but all gold passages found in the top 5 only 0.350.
+- Answering with gpt-oss-20b (25 answerable + 24 unanswerable): latency mean 11.0 s, p50 12.1 s, p95 15.2 s; 1,614 tokens per question; citation rate 72%; false refusals 16% (4 of 25); correct refusals on unanswerable 83% (20 of 24).
+- RAGAS on 8 answers (judge gpt-oss-20b): faithfulness 0.917, answer relevancy 0.947.
+- Cost: $0 (free tier).
+- Caveat: answering and judging numbers come from small samples, so one question moves them by 2 to 12 points. Retrieval uses all 135 questions and is the reliable part. The baseline uses gpt-oss-20b rather than the app's default 120b model because the 120b free daily limit (200K tokens) was used up by question generation; Phase 3 and later comparisons should use the same model.
+- The committed `golden_set.json` and `candidates.jsonl` contain short excerpts from the public corpus documents.
+- No documents of your own were added to the corpus.
+
+### Key concepts to understand
+- **Golden set**: a fixed list of questions with known right answers and known source passages. It lets you measure changes (reranker, chunk size) instead of guessing. A human must check it, because AI-written questions contain mistakes.
+- **hit@k and MRR**: hit@5 is the share of questions where a correct passage is in the top 5 results. MRR averages 1/rank of the first correct passage, so rank 1 scores more than rank 5.
+- **Unanswerable questions and refusal rate**: questions the documents can't answer test whether the system says so instead of inventing an answer. A system that always answers looks good on normal questions and fails here.
+- **Faithfulness vs answer relevancy**: faithfulness asks if every claim in the answer is supported by the retrieved passages; answer relevancy asks if the answer addresses the question. An LLM judge scores both.
+- **Sampling and rate limits**: LLM calls are limited on the free tier, so expensive steps run on a sample, and the sample size must be reported next to each number.
+
+### Interview questions to practise
+- How did you build your evaluation set, and how do you know the questions are good?
+- What is the difference between hit rate and MRR, and why report both?
+- Why did you replace the RAGAS test-set generator with your own, and what did you measure to decide?
+- Your multi-document retrieval finds both passages only 35% of the time. What would you try, and how would you know it worked?
+- What are the weaknesses of using an LLM as a judge, and how did the small sample limit your conclusions?
+
+### What's left
+- Phase 3 hybrid search, reranking and chunk-size comparison; 4 LangGraph agent with web fallback and router; 5 Graphiti memory over MCP; 6 login, deploy, Opik, CI; 7 MCP server (stretch).
+- Known issues: answering and judging samples are small, and the baseline model is the 20b one (see caveat). 16% false refusals, 4 of 24 unanswerable questions answered instead of refused, and a 72% citation rate are worth examining in Phase 3/4. Docker/Qdrant server still untested. 15 candidate questions were never reviewed.

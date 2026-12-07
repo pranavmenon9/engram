@@ -98,7 +98,7 @@ def generation_metrics(questions: list[dict], n_answerable: int, store, embedder
     return summary, rows
 
 
-def judge(rows: list[dict], n: int, seed: int) -> dict:
+def judge(rows: list[dict], n: int, seed: int, model: str) -> dict:
     """RAGAS faithfulness (is every claim supported by the retrieved chunks?) and answer
     relevancy (does the answer address the question?). Needs many LLM calls: keep n small."""
     from langchain_groq import ChatGroq
@@ -116,7 +116,7 @@ def judge(rows: list[dict], n: int, seed: int) -> dict:
     ds = EvaluationDataset.from_list([{
         "user_input": r["q"]["question"], "response": r["res"].answer,
         "retrieved_contexts": [h["text"] for h in r["res"].retrieved]} for r in answered])
-    llm = LangchainLLMWrapper(ChatGroq(model=s.groq_model_large, temperature=0, max_retries=10,
+    llm = LangchainLLMWrapper(ChatGroq(model=model, temperature=0, max_retries=10,
                                        reasoning_effort="low", api_key=s.groq_api_key))
     emb = LangchainEmbeddingsWrapper(HuggingFaceEmbeddings(
         model_name=s.embedding_model, model_kwargs={"device": "cpu"}))
@@ -125,10 +125,18 @@ def judge(rows: list[dict], n: int, seed: int) -> dict:
                       embeddings=emb, run_config=RunConfig(max_workers=1, timeout=300, max_retries=10,
                                                            max_wait=90), raise_exceptions=False)
     df = result.to_pandas()
-    return {"n_judged": len(answered),
+    return {"n_judged": len(answered), "judge_model": model,
             "faithfulness": float(df["faithfulness"].mean(skipna=True)),
             "answer_relevancy": float(df["answer_relevancy"].mean(skipna=True)),
             "judge_failures": int(df[["faithfulness", "answer_relevancy"]].isna().any(axis=1).sum())}
+
+
+def _save(out: dict, a):
+    res_dir = common.ROOT / "eval" / "results"
+    res_dir.mkdir(exist_ok=True)
+    path = res_dir / f"{a.name}{'_DRYRUN' if a.include_pending else ''}.json"
+    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    return path
 
 
 def main() -> None:
@@ -137,6 +145,7 @@ def main() -> None:
     ap.add_argument("--retrieval-only", action="store_true")
     ap.add_argument("--answer-sample", type=int, default=60)
     ap.add_argument("--judge", type=int, default=0, help="questions to judge with RAGAS (0 = skip)")
+    ap.add_argument("--judge-model", default=None, help="model for the judge (default: the large model)")
     ap.add_argument("--include-pending", action="store_true", help="use unreviewed candidates (dry run only)")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
@@ -152,12 +161,10 @@ def main() -> None:
     out["retrieval"] = retrieval_metrics(qs, store, embedder)
     if not a.retrieval_only:
         out["generation"], rows = generation_metrics(qs, a.answer_sample, store, embedder, a.seed)
+        _save(out, a)  # keep the answers even if the judge later hits a rate limit
         if a.judge:
-            out["judged"] = judge(rows, a.judge, a.seed)
-    res_dir = common.ROOT / "eval" / "results"
-    res_dir.mkdir(exist_ok=True)
-    path = res_dir / f"{a.name}{'_DRYRUN' if a.include_pending else ''}.json"
-    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+            out["judged"] = judge(rows, a.judge, a.seed, a.judge_model or s.groq_model_large)
+    path = _save(out, a)
     print(json.dumps(out, indent=2))
     print(f"\nSaved to {path}")
 

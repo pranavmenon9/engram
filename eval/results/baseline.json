@@ -1,0 +1,59 @@
+{
+  "name": "baseline",
+  "date": "2026-12-07",
+  "reviewed": true,
+  "config": {
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "chunk_size": 1000,
+    "chunk_overlap": 150,
+    "top_k": 5,
+    "search": "dense (cosine)",
+    "reranker": null
+  },
+  "n_questions": {
+    "single_doc": 95,
+    "multi_doc": 40,
+    "unanswerable": 24
+  },
+  "retrieval": {
+    "single_doc": {
+      "n": 95,
+      "hit@5": 0.8210526315789474,
+      "MRR": 0.6642105263157896,
+      "doc_hit@5": 0.9368421052631579
+    },
+    "all": {
+      "n": 135,
+      "hit@5": 0.8444444444444444,
+      "MRR": 0.6954320987654321,
+      "doc_hit@5": 0.9555555555555556,
+      "all_gold@5": 0.35
+    },
+    "multi_doc": {
+      "n": 40,
+      "hit@5": 0.9,
+      "MRR": 0.7695833333333334,
+      "doc_hit@5": 1.0,
+      "all_gold@5": 0.35
+    }
+  },
+  "generation": {
+    "n_answerable": 25,
+    "n_unanswerable": 24,
+    "latency_s_mean": 10.962803684935277,
+    "latency_s_p50": 12.0556960105896,
+    "latency_s_p95": 15.170060157775879,
+    "tokens_per_question_mean": 1614.4285714285713,
+    "citation_rate": 0.72,
+    "false_refusal_rate": 0.16,
+    "refusal_rate_on_unanswerable": 0.8333333333333334,
+    "model": "openai/gpt-oss-20b"
+  },
+  "judged": {
+    "n_judged": 8,
+    "judge_model": "openai/gpt-oss-20b",
+    "faithfulness": 0.9166666666666667,
+    "answer_relevancy": 0.9472046869725463,
+    "judge_failures": 0
+  }
+}

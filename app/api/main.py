@@ -20,6 +20,7 @@ from app.ingestion.status import get_registry
 from app.ingestion.store import get_store
 from app.rag.answer import ask as rag_ask
 from app.rag.llm import get_llm
+from app.rag.retrieval import get_retriever
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -91,6 +92,6 @@ def ask(req: AskRequest, x_user_id: str = Header("demo-user")):
     except RuntimeError as e:  # e.g. missing GROQ_API_KEY
         raise HTTPException(503, str(e))
     result = rag_ask(req.question, user_id=x_user_id, workspace=req.workspace,
-                     store=get_store(), embedder=get_embedder(), llm=llm,
+                     retriever=get_retriever(), llm=llm,
                      top_k=req.top_k or get_settings().top_k)
     return asdict(result)

@@ -21,11 +21,12 @@ from collections import defaultdict
 
 import common  # noqa: F401  (must come first: points at the evaluation store)
 
-from metrics import all_at_k, hit_at_k, mean, percentile, reciprocal_rank  # noqa: E402
+from metrics import all_at_k, canonical_ids, hit_at_k, mean, percentile, reciprocal_rank  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.ingestion.embedder import get_embedder  # noqa: E402
 from app.ingestion.store import get_store  # noqa: E402
+from app.rag.retrieval import build_retriever  # noqa: E402
 
 K = 5
 
@@ -41,14 +42,17 @@ def load_questions(include_pending: bool) -> list[dict]:
             if r.get("status") == "approved"]
 
 
-def retrieval_metrics(questions: list[dict], store, embedder) -> dict:
+def retrieval_metrics(questions: list[dict], retriever, match: str = "chunk") -> dict:
     per_type = defaultdict(lambda: defaultdict(list))
-    for q in questions:
-        if not q["answerable"]:
-            continue
-        hits = store.search(user_id=common.EVAL_USER, workspace=common.EVAL_WORKSPACE,
-                            query_vector=embedder.embed_query(q["question"]), top_k=K)
-        ids = [h["chunk_id"] for h in hits]
+    todo = [q for q in questions if q["answerable"]]
+    for n, q in enumerate(todo, 1):
+        if n % 10 == 0:
+            print(f"  retrieved {n}/{len(todo)}", flush=True)
+        t0 = time.time()
+        hits = retriever.search(user_id=common.EVAL_USER, workspace=common.EVAL_WORKSPACE,
+                                query=q["question"], top_k=K)
+        per_type["all"]["retrieval_s"].append(time.time() - t0)
+        ids = canonical_ids(hits, q["reference_contexts"], match)
         gold = {c["chunk_id"] for c in q["reference_contexts"]}
         gold_files = {c["file_name"] for c in q["reference_contexts"]}
         files = [h["file_name"] for h in hits]
@@ -61,11 +65,12 @@ def retrieval_metrics(questions: list[dict], store, embedder) -> dict:
                 m["all_gold"].append(all_at_k(ids, gold, K))
     return {t: {"n": len(m["hit"]), f"hit@{K}": mean(m["hit"]), "MRR": mean(m["mrr"]),
                 f"doc_hit@{K}": mean(m["doc_hit"]),
-                **({f"all_gold@{K}": mean(m["all_gold"])} if m["all_gold"] else {})}
+                **({f"all_gold@{K}": mean(m["all_gold"])} if m["all_gold"] else {}),
+                **({"retrieval_s_mean": mean(m["retrieval_s"])} if m["retrieval_s"] else {})}
             for t, m in per_type.items()}
 
 
-def generation_metrics(questions: list[dict], n_answerable: int, store, embedder, seed: int):
+def generation_metrics(questions: list[dict], n_answerable: int, retriever, seed: int):
     from app.rag.answer import ask
     from app.rag.llm import get_llm
 
@@ -78,7 +83,7 @@ def generation_metrics(questions: list[dict], n_answerable: int, store, embedder
     for i, q in enumerate(sample, 1):
         p0, c0, t0 = llm.prompt_tokens, llm.completion_tokens, time.time()
         res = ask(q["question"], user_id=common.EVAL_USER, workspace=common.EVAL_WORKSPACE,
-                  store=store, embedder=embedder, llm=llm, top_k=K)
+                  retriever=retriever, llm=llm, top_k=K)
         rows.append({"q": q, "res": res, "latency": time.time() - t0,
                      "tokens": (llm.prompt_tokens - p0) + (llm.completion_tokens - c0)})
         print(f"  answered {i}/{len(sample)}  found={res.found}", flush=True)
@@ -146,21 +151,29 @@ def main() -> None:
     ap.add_argument("--answer-sample", type=int, default=60)
     ap.add_argument("--judge", type=int, default=0, help="questions to judge with RAGAS (0 = skip)")
     ap.add_argument("--judge-model", default=None, help="model for the judge (default: the large model)")
+    ap.add_argument("--mode", default=None, choices=["dense", "hybrid", "hybrid_rerank"],
+                    help="retrieval strategy (default: RETRIEVAL_MODE from settings)")
+    ap.add_argument("--match", default="chunk", choices=["chunk", "overlap"],
+                    help="'overlap' judges hits by shared text, for corpora chunked differently")
+    ap.add_argument("--skip-retrieval", action="store_true",
+                    help="skip the retrieval metrics (already measured; reranking makes them slow)")
     ap.add_argument("--include-pending", action="store_true", help="use unreviewed candidates (dry run only)")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
 
     qs = load_questions(a.include_pending)
     store, embedder, s = get_store(), get_embedder(), get_settings()
+    retriever = build_retriever(store, embedder, s, a.mode)
     out = {"name": a.name, "date": time.strftime("%Y-%m-%d"), "reviewed": not a.include_pending,
            "config": {"embedding_model": s.embedding_model, "chunk_size": s.chunk_size,
-                      "chunk_overlap": s.chunk_overlap, "top_k": K, "search": "dense (cosine)",
-                      "reranker": None},
+                      "chunk_overlap": s.chunk_overlap, "top_k": K, "search": retriever.mode, "match": a.match,
+                      "reranker": s.reranker_model if retriever.mode == "hybrid_rerank" else None},
            "n_questions": {t: sum(1 for q in qs if q["question_type"] == t)
                            for t in ("single_doc", "multi_doc", "unanswerable")}}
-    out["retrieval"] = retrieval_metrics(qs, store, embedder)
+    if not a.skip_retrieval:
+        out["retrieval"] = retrieval_metrics(qs, retriever, a.match)
     if not a.retrieval_only:
-        out["generation"], rows = generation_metrics(qs, a.answer_sample, store, embedder, a.seed)
+        out["generation"], rows = generation_metrics(qs, a.answer_sample, retriever, a.seed)
         _save(out, a)  # keep the answers even if the judge later hits a rate limit
         if a.judge:
             out["judged"] = judge(rows, a.judge, a.seed, a.judge_model or s.groq_model_large)

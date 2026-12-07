@@ -146,3 +146,45 @@ Baseline (dense search, BGE-small, top-5), from `eval/results/baseline.json`:
 ### What's left
 - Phase 3 hybrid search, reranking and chunk-size comparison; 4 LangGraph agent with web fallback and router; 5 Graphiti memory over MCP; 6 login, deploy, Opik, CI; 7 MCP server (stretch).
 - Known issues: answering and judging samples are small, and the baseline model is the 20b one (see caveat). 16% false refusals, 4 of 24 unanswerable questions answered instead of refused, and a 72% citation rate are worth examining in Phase 3/4. Docker/Qdrant server still untested. 15 candidate questions were never reviewed.
+
+## Phase 3: Better retrieval (2026-12-08)
+### What was built
+- **Retrieval module** (`app/rag/retrieval.py`): three switchable strategies behind one `Retriever` class, chosen by `RETRIEVAL_MODE` in `.env`: `dense` (the old behaviour), `hybrid` (dense + BM25 keyword search merged with Reciprocal Rank Fusion) and `hybrid_rerank` (the fused top 20 re-scored by a BGE cross-encoder, `BAAI/bge-reranker-base`, keeping the top 5). `ask()` and `/ask` now use it; the default is `hybrid_rerank`.
+- **Keyword search with isolation**: the BM25 index is built per user and workspace from `VectorStore.all_chunks`, which uses the same user/workspace filter as vector search, so one user's index never contains another user's text. It rebuilds itself when the store changes (`store.version`).
+- **Evaluation upgrades** (`eval/run_eval.py`, `eval/metrics.py`): `--mode`, `--match overlap` (judges a hit by shared text, so corpora chunked at different sizes can be compared with the same golden set), `--skip-retrieval`, retrieval time per question and a progress counter.
+- **Bug fix found along the way**: embedded Qdrant crashed with `IndexError` when two ingest threads wrote at once (it hit 25 of 54 documents in the new chunk-size stores). `VectorStore` now serialises its calls with a lock (embedding stays parallel), with a regression test. `scripts/ingest_folder.py` got `--skip-ready` to retry only failed documents.
+- Tests: 59 pass (new `tests/test_retrieval.py`: tokenizer, BM25, RRF, reranker order, isolation in all three modes, index refresh, concurrent store access, overlap matching).
+
+### How to run / try it
+- `python eval/run_eval.py --retrieval-only --mode dense --name p3_dense` (also `hybrid`, `hybrid_rerank`; the rerank run takes about an hour on CPU because of the 23 s per question)
+- Chunk-size runs: ingest into separate stores with `QDRANT_PATH`, `SQLITE_PATH`, `CHUNK_SIZE`, `CHUNK_OVERLAP` set (e.g. `data/qdrant_eval_500`), then `python eval/run_eval.py --retrieval-only --match overlap --name cs500_hybrid` with the same variables set.
+- Answers with the new default (PowerShell): `$env:ANSWER_MODEL="small"; python eval/run_eval.py --name p3_hybrid_rerank_answers --mode hybrid_rerank --skip-retrieval --answer-sample 25 --judge 8 --judge-model openai/gpt-oss-20b`
+
+### Results
+Retrieval on all 135 answerable questions (`eval/results/p3_*.json`):
+- Dense (baseline): hit@5 0.844, MRR 0.695, doc hit@5 0.956, 0.4 s per question.
+- Hybrid: hit@5 0.889, MRR 0.779, doc hit@5 0.985, 0.5 s.
+- Hybrid + rerank: hit@5 0.941, MRR 0.804, doc hit@5 0.993, 23.3 s. Single-document hit@5 0.947 (baseline 0.821).
+- Multi-document "all passages found in the top 5" stayed at 0.325 to 0.350 in every setup.
+- Chunk size (overlap matching, `eval/results/cs*.json`): dense hit@5 0.837 / 0.844 / 0.844 and hybrid hit@5 0.896 / 0.889 / 0.926 at 500 / 1000 / 1500 characters. Kept 1000: larger chunks overlap the reference passage more easily and make prompts longer, so 1500's gain is not proof of better answers. 1000 under overlap matching reproduces the exact-match numbers.
+- Answering sample (gpt-oss-20b, same 25 + 24 questions as the baseline): citation rate 68% (was 72%), false refusals 12% (was 16%), correct refusals 83% (same), faithfulness 0.979 (was 0.917, n=8), latency 28.3 s mean (was 11.0 s). These differences are within the noise of such small samples; the answer quality did not visibly change.
+- Cost: $0.
+
+### Key concepts to understand
+- **Hybrid search**: dense search matches meaning but can miss exact words (a model name, a number); BM25 matches exact words but not meaning. Running both and merging covers each one's blind spot.
+- **BM25**: a keyword score that rewards rare words that appear often in a passage and discounts very long passages. It needs no model, only word counts.
+- **Reciprocal Rank Fusion**: merges ranked lists using only the ranks (score = sum of 1 / (60 + rank)), so we never compare a cosine score with a BM25 score. A passage ranked well by both lists wins.
+- **Cross-encoder reranking**: an embedding model encodes the question and passage separately; a cross-encoder reads them together and scores the pair, which is more accurate but too slow for the whole corpus, so it only re-scores the 20 fused candidates.
+- **Fair comparison of chunk sizes**: chunk ids change when you re-chunk, so hits are judged by shared text with the gold passage instead; that favours bigger chunks slightly, which has to be stated.
+
+### Interview questions to practise
+- Why combine dense and keyword search, and when does keyword search win?
+- Explain Reciprocal Rank Fusion. Why use ranks instead of scores?
+- What is the difference between a bi-encoder and a cross-encoder, and why not rerank everything?
+- Reranking gave +5 points of hit@5 but cost 23 s per question. How would you decide, and how would you make it faster?
+- How did you compare chunk sizes fairly when the gold chunk ids change, and what bias remains?
+- Better retrieval did not visibly change answer quality in your sample. What would you do to find out why?
+
+### What's left
+- Phase 4 LangGraph agent with web fallback, router and guardrails; 5 Graphiti memory over MCP; 6 login, deploy, Opik, CI; 7 MCP server (stretch).
+- Known issues: reranking latency (about 23 s per question on CPU; options are fewer candidates, a smaller reranker, or a GPU server); multi-document retrieval still finds both passages only about a third of the time; answer-level numbers are small samples; the golden set was cut from 1000-character chunks, so other chunk sizes are judged by text overlap; the 1500-character run's chunk count was not recorded in this entry; Docker/Qdrant server still untested.

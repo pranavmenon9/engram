@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     qdrant_path: str = "data/qdrant_local"
     qdrant_collection: str = "engram_chunks"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+    retrieval_mode: str = "hybrid_rerank"  # "dense" | "hybrid" | "hybrid_rerank"; best on the golden set (Phase 3)
+    reranker_model: str = "BAAI/bge-reranker-base"
+    rerank_candidates: int = 20    # how many fused candidates the reranker re-scores
     chunk_size: int = 1000        # characters
     chunk_overlap: int = 150
     sqlite_path: str = "data/engram.db"

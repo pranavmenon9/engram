@@ -42,3 +42,34 @@ def percentile(values: list[float], p: float) -> float:
         return 0.0
     s = sorted(values)
     return s[min(len(s) - 1, int(round(p / 100 * (len(s) - 1))))]
+
+
+def overlaps(hit_text: str, gold_text: str, min_chars: int = 150) -> bool:
+    """True if the two passages share a long run of identical text.
+
+    Used when the corpus was chunked differently from the golden set (chunk-size experiments):
+    chunk ids no longer match, but a retrieved chunk that contains (or lies inside) the gold
+    passage still found the right evidence. The run must cover at least half of the shorter
+    passage (capped at min_chars), so sharing one sentence of boilerplate does not count.
+    """
+    from difflib import SequenceMatcher
+
+    need = min(min_chars, len(hit_text) // 2, len(gold_text) // 2)
+    m = SequenceMatcher(None, hit_text, gold_text, autojunk=False).find_longest_match(
+        0, len(hit_text), 0, len(gold_text))
+    return m.size >= max(need, 1)
+
+
+def canonical_ids(hits: list[dict], gold_contexts: list[dict], match: str = "chunk") -> list[str]:
+    """Rewrite each retrieved hit's id to the gold chunk id it matches (if any), so the
+    ordinary id-based metrics above work for both matching styles."""
+    ids = []
+    for h in hits:
+        cid = h["chunk_id"]
+        if match == "overlap":
+            for g in gold_contexts:
+                if g["file_name"] == h["file_name"] and overlaps(h["text"], g["text"]):
+                    cid = g["chunk_id"]
+                    break
+        ids.append(cid)
+    return ids

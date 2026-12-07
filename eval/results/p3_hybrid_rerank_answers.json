@@ -1,0 +1,38 @@
+{
+  "name": "p3_hybrid_rerank_answers",
+  "date": "2026-12-08",
+  "reviewed": true,
+  "config": {
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "chunk_size": 1000,
+    "chunk_overlap": 150,
+    "top_k": 5,
+    "search": "hybrid_rerank",
+    "match": "chunk",
+    "reranker": "BAAI/bge-reranker-base"
+  },
+  "n_questions": {
+    "single_doc": 95,
+    "multi_doc": 40,
+    "unanswerable": 24
+  },
+  "generation": {
+    "n_answerable": 25,
+    "n_unanswerable": 24,
+    "latency_s_mean": 28.344984774686854,
+    "latency_s_p50": 27.540055513381958,
+    "latency_s_p95": 35.21525311470032,
+    "tokens_per_question_mean": 1601.1836734693877,
+    "citation_rate": 0.68,
+    "false_refusal_rate": 0.12,
+    "refusal_rate_on_unanswerable": 0.8333333333333334,
+    "model": "openai/gpt-oss-20b"
+  },
+  "judged": {
+    "n_judged": 8,
+    "judge_model": "openai/gpt-oss-20b",
+    "faithfulness": 0.9791666666666667,
+    "answer_relevancy": 0.9437660402335386,
+    "judge_failures": 0
+  }
+}

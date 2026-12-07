@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from app.api import main as api
 from app.ingestion.pipeline import process_document, register_source
 from app.rag.answer import NOT_FOUND, SYSTEM_PROMPT, ask, extract_citations, source_tag
+from app.rag.retrieval import Retriever
 
 
 class FakeLLM:
@@ -73,8 +74,7 @@ def test_other_users_documents_never_reach_the_prompt(loaded, store, embedder):
 
 
 def test_ask_endpoint(loaded, store, embedder, monkeypatch):
-    monkeypatch.setattr(api, "get_store", lambda: store)
-    monkeypatch.setattr(api, "get_embedder", lambda: embedder)
+    monkeypatch.setattr(api, "get_retriever", lambda: Retriever(store, embedder, "dense"))
     monkeypatch.setattr(api, "get_llm", lambda: FakeLLM("Noise [ml.md, Overfitting]."))
     c = TestClient(api.app)
     r = c.post("/ask", headers={"X-User-Id": "alice"},

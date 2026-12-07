@@ -14,5 +14,6 @@ data/engram.db
 eval/corpus/*
 !eval/corpus/.gitkeep
 data/qdrant_eval/
+data/qdrant_eval_*/
 eval/results/*_DRYRUN.json
 eval/pilot*.jsonl

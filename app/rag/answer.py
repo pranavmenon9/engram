@@ -11,6 +11,8 @@ Design notes (the "why"):
 import re
 from dataclasses import dataclass, field
 
+from app.rag.retrieval import Retriever
+
 NOT_FOUND = "I couldn't find this in your documents."
 
 SYSTEM_PROMPT = f"""You answer questions using ONLY the numbered passages provided.
@@ -76,10 +78,13 @@ def normalize_brackets(text: str) -> str:
     return text.replace("【", "[").replace("】", "]")
 
 
-def ask(question: str, *, user_id: str, workspace: str, store, embedder, llm,
-        top_k: int = 5) -> Answer:
-    hits = store.search(user_id=user_id, workspace=workspace,
-                        query_vector=embedder.embed_query(question), top_k=top_k)
+def ask(question: str, *, user_id: str, workspace: str, store=None, embedder=None, llm,
+        top_k: int = 5, retriever=None) -> Answer:
+    """`retriever` (see app/rag/retrieval.py) picks dense / hybrid / hybrid+rerank; without one
+    we fall back to plain dense search over `store` + `embedder`."""
+    if retriever is None:
+        retriever = Retriever(store, embedder, "dense")
+    hits = retriever.search(user_id=user_id, workspace=workspace, query=question, top_k=top_k)
     if not hits:  # empty workspace: no point calling the LLM
         return Answer(NOT_FOUND, found=False)
     user_prompt = f"Passages:\n{build_context(hits)}\n\nQuestion: {question}"

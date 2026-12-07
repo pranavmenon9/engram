@@ -5,9 +5,9 @@ in the brain. Upload documents (PDF, Markdown, web URLs) into workspaces, ask qu
 answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) for the roadmap and
 [PROGRESS.md](PROGRESS.md) for what each phase delivered.
 
-**Status: Phase 2 (evaluation set and baseline) done.** Hybrid search and reranking come in Phase 3.
+**Status: Phase 3 (better retrieval) done.** The agent (LangGraph, web fallback, router) comes in Phase 4.
 
-## Architecture (Phase 1)
+## Architecture (Phase 3)
 
 ```
  PDF / .md / URL ──► loader ──► clean + chunk ──► BGE embeddings (CPU) ──► Qdrant
@@ -15,9 +15,11 @@ answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) fo
         └── status row in SQLite: processing → ready | failed(reason)       │
  search(user, workspace, query) ── always filtered by user_id + workspace ──┘
 
- question ─► embed ─► top-5 chunks ─► Groq LLM (gpt-oss) ─► answer with [file, page]
-                          │                                  citations, or "I couldn't
-                          └── empty / no match ─────────────► find this in your documents"
+ question ─► dense search (Qdrant) ──┐
+          └► BM25 keyword search ───┴─► Reciprocal Rank Fusion (top 20) ─► BGE cross-encoder
+                                         rerank ─► top-5 ─► Groq LLM (gpt-oss) ─► answer with
+                                         [file, page] citations, or "I couldn't find this in
+                                         your documents"   (RETRIEVAL_MODE: dense | hybrid | hybrid_rerank)
  Streamlit chat page  ──HTTP──►  FastAPI  (/ask, uploads, status)
 ```
 
@@ -43,29 +45,48 @@ pytest
 
 ## Results
 
-Baseline = Phase 1 pipeline (BGE-small dense search, top-5, chunks of 1000 characters, no reranker).
 Evaluated on 54 public documents (34 arXiv papers, 15 Wikipedia pages, 5 scikit-learn guides) with
-159 hand-reviewed questions. Re-run with `python eval/run_eval.py`; raw numbers in
-`eval/results/baseline.json`.
+159 hand-reviewed questions (95 single-document, 40 multi-document, 24 unanswerable). Everything
+is re-runnable with `python eval/run_eval.py`; raw numbers are in `eval/results/`.
+Embeddings: BGE-small, chunks of 1000 characters, top-5, reranker: BAAI/bge-reranker-base (CPU).
 
-**Retrieval** (all 135 answerable questions, no LLM involved)
+**Retrieval: dense vs hybrid vs hybrid + rerank** (all 135 answerable questions, no LLM involved)
 
-| Question type | n | hit@5 | MRR | doc hit@5 | all gold passages @5 |
-|---|---|---|---|---|---|
-| single-document | 95 | 0.821 | 0.664 | 0.937 | n/a |
-| multi-document | 40 | 0.900 | 0.770 | 1.000 | 0.350 |
-| all answerable | 135 | 0.844 | 0.695 | 0.956 | n/a |
+| Setup | hit@5 | MRR | doc hit@5 | single-doc hit@5 | multi-doc: all passages @5 | retrieval time / question |
+|---|---|---|---|---|---|---|
+| Dense (Phase 2 baseline) | 0.844 | 0.695 | 0.956 | 0.821 | 0.350 | 0.4 s |
+| Hybrid (dense + BM25, RRF) | 0.889 | 0.779 | 0.985 | 0.884 | 0.325 | 0.5 s |
+| **Hybrid + rerank (default)** | **0.941** | **0.804** | **0.993** | **0.947** | 0.325 | 23.3 s |
 
-**Answering** (gpt-oss-20b; a random sample of 25 answerable questions plus all 24 unanswerable ones)
+Hybrid search adds exact-term matching to meaning-based search, and the cross-encoder reranker then
+re-reads the top 20 candidates, which lifts hit@5 by 10 points over the baseline. Reranking
+costs about 23 s per question on a CPU-only laptop, so it is the accurate setting, not the fast one.
+Finding *both* passages of a multi-document question did not improve with any setup (0.325 to 0.350);
+that needs a different approach (Phase 4).
 
-| Metric | Value |
-|---|---|
-| Latency per question (mean / median / p95) | 11.0 s / 12.1 s / 15.2 s |
-| Tokens per question (mean) | 1,614 |
-| Answers that carry a citation (answerable) | 72% (n=25) |
-| False refusals (answerable but refused) | 16% (n=25) |
-| Correct refusals on unanswerable questions | 83% (n=24) |
-| RAGAS faithfulness / answer relevancy | 0.917 / 0.947 (judged on only n=8) |
+**Chunk size** (overlap matching, 135 questions; chunk size 1000 is what the golden set was cut from)
 
-The answering numbers rest on small samples (one question moves them by several points), so treat
-them as a rough baseline. Cost is $0 (free-tier Groq, local embeddings).
+| Chunk size | dense hit@5 | dense MRR | hybrid hit@5 | hybrid MRR |
+|---|---|---|---|---|
+| 500 (9,244 chunks) | 0.837 | 0.695 | 0.896 | 0.744 |
+| 1000 (4,667 chunks) | 0.844 | 0.695 | 0.889 | 0.779 |
+| 1500 | 0.844 | 0.686 | 0.926 | 0.783 |
+
+1000 was kept. 1500 scores higher with hybrid, but larger chunks overlap the reference passage more
+easily and fill the prompt with more text, so the gain may not carry over to real answer quality.
+
+**Answering** (gpt-oss-20b; the same random sample of 25 answerable + all 24 unanswerable questions in both runs)
+
+| Metric | Dense baseline | Hybrid + rerank |
+|---|---|---|
+| Latency per question (mean / p95) | 11.0 s / 15.2 s | 28.3 s / 35.2 s |
+| Tokens per question (mean) | 1,614 | 1,601 |
+| Answers that carry a citation (n=25) | 72% | 68% |
+| False refusals on answerable (n=25) | 16% | 12% |
+| Correct refusals on unanswerable (n=24) | 83% | 83% |
+| RAGAS faithfulness / answer relevancy (n=8 judged) | 0.917 / 0.947 | 0.979 / 0.944 |
+
+These samples are small (one question moves a rate by 4 points), so the differences in this table
+are within noise: better retrieval did not visibly change the final answers here. The retrieval
+table above, which uses all 135 questions, is the reliable result. Cost is $0 (free-tier Groq,
+local models).

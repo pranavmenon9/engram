@@ -28,6 +28,8 @@ def main() -> int:
     ap.add_argument("--url", action="append", default=[], help="web page to ingest (repeatable)")
     ap.add_argument("--user", default="demo-user")
     ap.add_argument("--workspace", default="default")
+    ap.add_argument("--skip-ready", action="store_true",
+                    help="leave documents that are already 'ready' alone (retry only the failed ones)")
     a = ap.parse_args()
 
     files = sorted(p for p in a.folder.rglob("*") if p.suffix.lower() in SUPPORTED)
@@ -37,6 +39,15 @@ def main() -> int:
         return 1
 
     registry, embedder, store = get_registry(), get_embedder(), get_store()
+    if a.skip_ready:
+        def done(src: str) -> bool:
+            name = src if src.startswith("http") else Path(src).name
+            d = registry.get(registry.make_id(a.user, a.workspace, name), a.user)
+            return bool(d and d["status"] == "ready")
+        sources = [s for s in sources if not done(s)]
+        if not sources:
+            print("Everything is already ready.")
+            return 0
     ids = [register_source(registry, user_id=a.user, workspace=a.workspace, source=s)
            for s in sources]
     print(f"Queued {len(ids)} documents (status: processing)...")

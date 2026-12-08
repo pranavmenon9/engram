@@ -16,3 +16,5 @@ langchain-groq>=1.0
 langchain-huggingface>=1.0
 rapidfuzz>=3.0
 rank-bm25>=0.2.2
+mcp>=1.2
+langchain-mcp-adapters>=0.1

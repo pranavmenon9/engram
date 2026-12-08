@@ -233,3 +233,50 @@ All on a small sample, because Groq's free daily token limit (200K per model) st
 ### What's left
 - Phase 5 Graphiti memory over MCP (Neo4j, Docker); 6 login, deploy, Opik, CI, UI polish; 7 MCP server (stretch).
 - Known issues: tiny evaluation sample (13 questions) and the web rows use the 120b model for helpers, so they are not directly comparable to the 20b rows; the injection patterns were tuned on the same attacks they are tested against; screening drops a whole passage, so a poisoned document's genuine content becomes unusable; web answers can be wrong; end-to-end latency on CPU is 35 to 80 s per question because of the reranker (a faster reranker or a GPU is a Phase 6 item); the UI does not yet show the answer source or agent trace; 17 of the 30 planned questions were never run (the same command resumes them when the daily limit frees up); the sample over-represents multi-document questions.
+
+## Phase 5: Memory with MCP (2026-12-08)
+### What was built
+- **Our own MCP memory server** (`app/memory/server.py`, official Python MCP SDK, stdio): five tools, `add_memory`, `search_memory_facts`, `get_memories`, `delete_memory`, `clear_memory`. Names mirror Graphiti's memory tools so Graphiti could replace it later (that comparison and the Graphiti + Neo4j build are saved for another project). Facts live in their own Qdrant collection (`app/memory/store.py`).
+- **MCP client** (`app/memory/client.py`): starts the server as a child process, loads its tools through `langchain-mcp-adapters`, and keeps one long-lived connection on a background thread so the FastAPI code can call it like a normal function. If the server is down the agent still answers, without memory (`MemoryUnavailable`).
+- **Long-term memory rules** (`app/memory/extract.py`): a message is only examined if the user talks about themselves; an LLM then lists durable facts (role, projects, tools, answer-style preferences); passwords, keys, card numbers and anything that looks like an instruction to an AI are dropped; at most 3 short facts per message. A new fact that is very close to an old one replaces it (the old text is kept in `history`) or is dropped as a duplicate.
+- **Short-term memory** (`app/memory/history.py`): recent chat turns per (user, session) in SQLite; the agent uses them only to rewrite a follow-up ("and how does it work?") into a standalone question before searching.
+- **Agent** (`app/agent/graph.py`): new `recall` step (lists the user's facts, or the 8 most relevant if there are many) and `contextualize` step. Facts go into the prompt as "Known facts about the user", the prompt says they are not evidence for claims about documents, and recalled facts that look like injections are dropped. A question about the user ("what is my project called?") is answered from memory (`source: "memory"`) and does not fall through to web search.
+- **API / UI**: `/ask` takes `session_id`, learns from the message after replying (a background task, so it never slows the answer), `GET /memories`, `DELETE /memories/{id}`, `DELETE /memories`. The Streamlit page shows what Engram remembers (with a forget button), labels where an answer came from (documents / web / memory) and has a "New chat" button. The memory server is warmed up in the background at API start (its first start loads the embedding model, about a minute).
+- Data isolation: `user_id` is never chosen by the model. The tools are called from our code with the id from the request header, the server rejects an empty id, deleting checks ownership, and history is keyed by (user, session). Tests prove the other user sees nothing.
+- Tests: 128 pass (`tests/test_memory.py`, `tests/test_agent_memory.py`, `tests/test_api_memory.py`).
+
+### How to run / try it
+- `pytest`
+- `python eval/memory_eval.py` (real Groq model, default gpt-oss-120b; about 4 minutes; writes `eval/results/memory_eval.json`)
+- Try it: `uvicorn app.api.main:app --reload`, `streamlit run ui/app.py`. Say "I'm a data science student and I prefer short answers", click **New chat**, then ask "what do I study?". The sidebar lists what is remembered and lets you delete it.
+- Run the memory server on its own: `python -m app.memory.server` (any MCP client can connect over stdio).
+- Switch memory off with `MEMORY_ENABLED=false`.
+
+### Results
+All scripted, deterministic checks (keywords / counts), real gpt-oss-120b and real BGE embeddings, on **small hand-written samples**; they show the mechanism works, not how well it generalises. The extraction messages were written by me and not tuned against, but were not held out from me either.
+- **Extraction** (22 messages: 10 with a durable fact, 12 without, including 3 secrets, 1 injection and 5 document questions): 10 of 10 durable facts stored, each containing the expected keyword; 0 of 12 others stored (precision 1.0, recall 1.0).
+- **Cross-session recall** (7 scenarios: fact told in one session, asked in a new one with no chat history): correct with memory 7/7, without memory 0/7 (it refuses, as it should, since the documents don't contain these facts). One scenario was a change ("I live in Pune" then "I moved to Mumbai"): the update rule replaced the fact and the answer was Mumbai.
+- **Isolation**: user A stored facts; user B asked A's 7 questions: 0 answers contained A's facts, 0 memories used, and B's memory list was empty.
+- **Not shown by my test (honest negatives)**: (1) *Style preference*: told "keep answers under 25 words", the answer was 7 words with and without memory, because this model's answers were already short; this case proved nothing. (2) *Follow-ups*: 3 of 3 correct with and without chat history, because my test corpus has only 4 passages so retrieval cannot go wrong; this check proves nothing about history either. Both need a harder test.
+- **Known flaw found by the test**: one cosine threshold cannot separate "same topic, new value" from "different fact". In user A's memory two distinct facts, "data science student" and "preparing for machine learning interviews", scored 0.805 and were merged (the update threshold is 0.78), so 5 facts were stored for 6 distinct ones. Raising it above 0.866 would stop "Pune" to "Mumbai" from being treated as an update, so a single number cannot fix both; an LLM judging "contradicts or repeats?" would be the next step.
+- Latency / cost: extraction is one small LLM call per message that mentions the user, run after the reply; recall is one local Qdrant query. Cost $0.
+
+### Key concepts to understand
+- **MCP (Model Context Protocol)**: a standard way for an AI application to call tools that live in another process. Our memory is a small server exposing tools over stdio; the app is the client. Any MCP-capable app could use the same server, and the server can be swapped (for example for Graphiti) without touching the agent.
+- **Short-term vs long-term memory**: short-term is the last few turns of this chat (used to understand follow-ups); long-term is durable facts about the user that persist across sessions. They are stored differently (SQLite vs vectors) and used differently (query rewriting vs prompt context).
+- **What deserves to be remembered**: saving everything fills memory with noise and sensitive data. We use cheap gates first, then an LLM extraction restricted to durable facts, then safety filters. Memory is also an attack surface, because a stored fact is text that goes into later prompts, so it is filtered and framed as data.
+- **Memory update by similarity**: a new fact close to an old one is treated as a correction. It is simple, cheap and explainable, but one threshold makes mistakes in both directions (the flaw above).
+- **Tenant isolation**: the model never decides whose memory to read. The trusted app code supplies the user id on every call and the server enforces it.
+
+### Interview questions to practise
+- Why build your own MCP memory server instead of using Graphiti, and what would you lose or gain? How would you swap it later?
+- Walk through what happens between "I'm a student" and the next day's answer that uses it. Where could it go wrong?
+- How do you stop a user (or a poisoned document) from storing an instruction as a memory? How do you stop the model from reading another user's memory?
+- Your update rule merged two different facts. Why, and how would you fix it properly?
+- Two of your checks proved nothing. How would you design ones that do?
+- Why call the memory tools from application code instead of letting the LLM decide when to call them? What do you give up?
+- What happens when the memory server is down? How do you make that visible but harmless?
+
+### What's left
+- Phase 6 login (JWT), per-user workspaces, UI polish, deploy, Opik tracing, CI; Phase 7 (MCP server for documents) is proposed to be dropped because Phase 5 already exposes an MCP server.
+- Known issues: tiny samples (22 messages, 7 scenarios); style and follow-up checks are not discriminating; the single similarity threshold merges some distinct facts and cannot tell a correction from a new fact; memory extraction uses the small model and an English-only self-reference gate (a message in another language may never be examined); memories have no expiry or confidence; the stdio memory server uses an embedded Qdrant folder, so only one API process can run at a time; Docker/Qdrant server still untested.

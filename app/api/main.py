@@ -7,7 +7,8 @@ User identity is a placeholder X-User-Id header until JWT login in Phase 6.
 import shutil
 import uuid
 from contextlib import asynccontextmanager
-from dataclasses import asdict
+import threading
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -20,14 +21,32 @@ from app.ingestion.status import get_registry
 from app.ingestion.store import get_store
 from app.agent.graph import STRATEGIES, run_agent
 from app.agent.runtime import get_agent_deps
+from app.memory.client import MemoryUnavailable, get_memory_client
+from app.memory.extract import remember_turn
+from app.memory.history import get_history
+from app.rag.llm import get_llm_for
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     get_registry().fail_interrupted()
+    _warm_memory()
     yield
 
 
 app = FastAPI(title="Engram", lifespan=lifespan)
+
+
+def _warm_memory() -> None:
+    """Start the memory server in the background: its first start loads the embedding model
+    (about a minute), and we would rather not make the first user question pay for that."""
+    client = get_memory_client()
+    if client is not None:
+        def start():
+            try:
+                client.start()
+            except MemoryUnavailable:
+                pass  # the agent copes with missing memory; /ask just runs without it
+        threading.Thread(target=start, daemon=True, name="memory-warmup").start()
 
 
 def _run(doc_id: str, user_id: str, workspace: str) -> None:
@@ -80,10 +99,11 @@ class AskRequest(BaseModel):
     workspace: str = "default"
     top_k: int | None = None
     strategy: str | None = None  # basic | corrective | self_rag | adaptive | full
+    session_id: str = "default"  # one chat conversation; the history is kept per (user, session)
 
 
 @app.post("/ask")
-def ask(req: AskRequest, x_user_id: str = Header("demo-user")):
+def ask(req: AskRequest, background: BackgroundTasks, x_user_id: str = Header("demo-user")):
     """Answer from the caller's own documents only (user_id comes from the header)."""
     if not req.question.strip():
         raise HTTPException(400, "Question is empty")
@@ -95,7 +115,55 @@ def ask(req: AskRequest, x_user_id: str = Header("demo-user")):
         deps = get_agent_deps()
     except RuntimeError as e:  # e.g. missing GROQ_API_KEY
         raise HTTPException(503, str(e))
-    result = run_agent(req.question, user_id=x_user_id, workspace=req.workspace,
-                       cfg=STRATEGIES[strategy], deps=deps, answer_size=settings.answer_model,
-                       top_k=req.top_k or settings.top_k)
+    memory = deps.memory if settings.memory_enabled else None
+    cfg = replace(STRATEGIES[strategy], memory=memory is not None, history=True)
+    history = get_history()
+    past = history.recent(x_user_id, req.session_id)
+    result = run_agent(req.question, user_id=x_user_id, workspace=req.workspace, cfg=cfg, deps=deps,
+                       answer_size=settings.answer_model, top_k=req.top_k or settings.top_k, history=past)
+    history.add(x_user_id, req.session_id, "user", req.question)
+    history.add(x_user_id, req.session_id, "assistant", result.answer)
+    if memory is not None:  # after the response is sent, so learning never slows the answer
+        background.add_task(_learn, memory, x_user_id, req.question)
     return asdict(result)
+
+
+def _learn(memory, user_id: str, message: str) -> None:
+    try:
+        remember_turn(memory, get_llm_for("small"), user_id, message)
+    except Exception:  # learning is best-effort: never let it crash the server
+        pass
+
+
+def _memory_or_503():
+    client = get_memory_client()
+    if client is None:
+        raise HTTPException(404, "Memory is switched off (MEMORY_ENABLED=false)")
+    return client
+
+
+@app.get("/memories")
+def list_memories(x_user_id: str = Header("demo-user")):
+    """What Engram remembers about the caller - users can always see their own memories."""
+    try:
+        return _memory_or_503().list(x_user_id)
+    except MemoryUnavailable as e:
+        raise HTTPException(503, str(e))
+
+
+@app.delete("/memories/{memory_id}")
+def delete_memory(memory_id: str, x_user_id: str = Header("demo-user")):
+    try:
+        if not _memory_or_503().delete(x_user_id, memory_id):
+            raise HTTPException(404, "Memory not found")
+    except MemoryUnavailable as e:
+        raise HTTPException(503, str(e))
+    return {"deleted": True}
+
+
+@app.delete("/memories")
+def clear_memories(x_user_id: str = Header("demo-user")):
+    try:
+        return {"deleted": _memory_or_503().clear(x_user_id)}
+    except MemoryUnavailable as e:
+        raise HTTPException(503, str(e))

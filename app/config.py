@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     rerank_candidates: int = 20    # how many fused candidates the reranker re-scores
     chunk_size: int = 1000        # characters
     chunk_overlap: int = 150
+    memory_enabled: bool = True   # long-term memory (MCP memory server) + chat history
+    memory_qdrant_path: str = "data/qdrant_memory"  # separate folder: embedded Qdrant allows one process per folder
+    memory_collection: str = "engram_memories"
+    memory_update_threshold: float = 0.78    # BGE-small: changed facts score 0.81-0.93, distinct related facts 0.68-0.73
+    memory_duplicate_threshold: float = 0.97  # ...and this similar means "already known"
     sqlite_path: str = "data/engram.db"
     upload_dir: str = "data/uploads"
 

@@ -40,8 +40,9 @@ class Answer:
     found: bool
     citations: list[Citation] = field(default_factory=list)
     retrieved: list[dict] = field(default_factory=list)  # every chunk shown to the model (for evaluation)
-    source: str = "documents"   # "documents" | "web" | "none" (small talk / refusal)
+    source: str = "documents"   # "documents" | "web" | "memory" | "none" (small talk / refusal)
     trace: list[str] = field(default_factory=list)  # what the agent did, step by step
+    memories_used: list[str] = field(default_factory=list)  # facts about the user the agent had in mind
 
 
 def source_tag(hit: dict) -> str:

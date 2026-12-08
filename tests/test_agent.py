@@ -15,7 +15,7 @@ class Script:
 
     def complete(self, system, user):
         for key, marker in (("route", "Classify the user's message"), ("grade", "You judge search results"),
-                            ("rewrite", "Rewrite the question"), ("critique", "You check an answer"),
+                            ("rewrite", "Rewrite the question"), ("condense", "Rewrite the user's latest message"), ("critique", "You check an answer"),
                             ("chitchat", "You are Engram"), ("web", "web search results"),
                             ("answer", "numbered passages")):
             if marker in system:

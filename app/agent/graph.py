@@ -26,8 +26,10 @@ from typing import Annotated, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.agent import prompts
-from app.agent.guardrails import filter_injected
+from app.agent.guardrails import filter_injected, looks_like_injection
 from app.agent.websearch import WebSearchError
+from app.memory.client import MemoryUnavailable
+from app.memory.extract import SELF_REFERENCE
 from app.rag.answer import (NOT_FOUND, SYSTEM_PROMPT, Answer, build_context, extract_citations,
                             normalize_brackets, source_tag)
 
@@ -38,6 +40,8 @@ class AgentConfig:
     grade: bool = False      # Corrective RAG: judge passages, rewrite the query if all are weak
     critique: bool = False   # Self-RAG style: check the answer is supported, regenerate once
     web: bool = False        # fall back to web search when the documents do not cover it
+    memory: bool = False     # recall long-term facts about the user (needs deps.memory)
+    history: bool = False    # use recent chat turns to turn a follow-up into a standalone question
     answer_size: str = "large"  # which model writes the answer when route is off
     top_k: int = 5
     max_rewrites: int = 1
@@ -57,6 +61,7 @@ class AgentDeps:
     retriever: object
     llms: dict            # {"small": llm, "large": llm}; each has complete(system, user) -> str
     web: object | None = None
+    memory: object | None = None  # memory client: list(user_id), search(user_id, query, limit)
 
 
 class State(TypedDict, total=False):
@@ -66,6 +71,8 @@ class State(TypedDict, total=False):
     workspace: str
     route: str
     size: str
+    history: list
+    memories: list
     docs: list
     relevant: list
     used: list
@@ -94,6 +101,9 @@ def _json(text: str) -> dict | None:
     return out if isinstance(out, dict) else None
 
 
+MAX_MEMORIES = 8  # a personal profile is small: with this few facts we show all of them
+
+
 def _refusal(why: str) -> dict:
     return {"answer": NOT_FOUND, "found": False, "source": "none", "citations": [],
             "trace": [f"refuse: {why}"]}
@@ -105,6 +115,30 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
 
     def llm_for(s: State):
         return deps.llms[s.get("size") or cfg.answer_size]
+
+    def recall(s: State) -> dict:
+        """Load what we know about this user. user_id comes from the app, never from the model."""
+        try:
+            facts = deps.memory.list(s["user_id"])
+            if len(facts) > MAX_MEMORIES:  # a big profile: keep the facts closest to this question
+                facts = deps.memory.search(s["user_id"], s["question"], MAX_MEMORIES)
+        except MemoryUnavailable as e:
+            return {"memories": [], "trace": [f"memory: unavailable ({e})"]}
+        texts = [f["text"] for f in facts if not looks_like_injection(f["text"])]
+        return {"memories": texts, "trace": [f"memory: recalled {len(texts)} fact(s) about the user"]}
+
+    def contextualize(s: State) -> dict:
+        history = s.get("history") or []
+        if not history:
+            return {}
+        chat = "\n".join(f"{t['role'].capitalize()}: {t['content'][:300]}" for t in history[-6:])
+        q = small.complete(prompts.CONDENSE, f"Chat so far:\n{chat}\n\nLatest message: {s['question']}")
+        q = q.strip().strip("\"'")
+        if not q or len(q) > 400:
+            return {"trace": ["history: kept the question as asked"]}
+        changed = q != s["question"]
+        return {"question": q, "query": q,
+                "trace": [f"history: rewrote the follow-up as {q!r}" if changed else "history: question already standalone"]}
 
     def route(s: State) -> dict:
         out = _json(small.complete(prompts.ROUTE, s["question"])) or {}
@@ -146,18 +180,23 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
 
     def _write_answer(s: State, feedback: str = "") -> dict:
         hits = s["relevant"] if cfg.grade else s["docs"]
-        if not hits:
+        memories = s.get("memories") or []
+        if not hits and not memories:
             return {**_refusal("no passages to answer from"), "used": []}
-        user = f"Passages:\n{build_context(hits)}\n\nQuestion: {s['question']}"
+        facts = ("Known facts about the user:\n" + "\n".join(f"- {m}" for m in memories) + "\n\n") if memories else ""
+        user = f"{facts}Passages:\n{build_context(hits) if hits else '(none)'}\n\nQuestion: {s['question']}"
         if feedback:
             user += "\n\n" + feedback
-        text = normalize_brackets(llm_for(s).complete(SYSTEM_PROMPT, user).strip())
+        system = SYSTEM_PROMPT + (prompts.MEMORY_NOTE if memories else "")
+        text = normalize_brackets(llm_for(s).complete(system, user).strip())
         if text.startswith("I couldn't find this"):
             return {"answer": NOT_FOUND, "found": False, "source": "none", "citations": [],
                     "used": hits, "trace": ["generate: model says the passages do not contain the answer"]}
-        return {"answer": text, "found": True, "source": "documents", "used": hits,
+        source = "documents" if hits else "memory"
+        return {"answer": text, "found": True, "source": source, "used": hits,
                 "citations": extract_citations(text, hits),
-                "trace": [f"generate: answered from {len(hits)} passages"]}
+                "trace": [f"generate: answered from {len(hits)} passages" if hits
+                          else "generate: answered from what is known about the user"]}
 
     def generate(s: State) -> dict:
         return _write_answer(s)
@@ -210,6 +249,8 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
     def grade_next(s: State) -> str:
         if s["relevant"]:
             return "generate"
+        if s.get("memories") and SELF_REFERENCE.search(s["question"]):
+            return "generate"  # probably a question about the user: memory may answer it, so skip rewrite/web
         if s.get("rewrites", 0) < cfg.max_rewrites:
             return "rewrite"
         return "web_search" if can_web else "refuse"
@@ -236,17 +277,23 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
     g = StateGraph(State)
     g.add_node("retrieve", retrieve)
     g.add_node("generate", generate)
+    # Optional first steps, in order: recall memories about the user, rewrite a follow-up question.
+    first = "route" if cfg.route else "retrieve"
+    chain = [name for name, on, fn in (("recall", cfg.memory and deps.memory is not None, recall),
+                                       ("contextualize", cfg.history, contextualize)) if on]
+    for name in chain:
+        g.add_node(name, {"recall": recall, "contextualize": contextualize}[name])
+    steps = ["START"] + chain + [first]
+    for a, b in zip(steps, steps[1:]):
+        g.add_edge(START if a == "START" else a, b)
     if cfg.route:
         g.add_node("route", route)
         g.add_node("chitchat", chitchat)
-        g.add_edge(START, "route")
         route_targets = {"chitchat": "chitchat", "retrieve": "retrieve"}
         if can_web:
             route_targets["web_search"] = "web_search"
         g.add_conditional_edges("route", route_next, route_targets)
         g.add_edge("chitchat", END)
-    else:
-        g.add_edge(START, "retrieve")
     if cfg.grade:
         g.add_node("grade", grade)
         g.add_node("rewrite", rewrite)
@@ -281,12 +328,16 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
 
 
 def run_agent(question: str, *, user_id: str, workspace: str, cfg: AgentConfig, deps: AgentDeps,
-              answer_size: str | None = None, top_k: int | None = None) -> Answer:
+              answer_size: str | None = None, top_k: int | None = None,
+              history: list | None = None) -> Answer:
+    """`history` = recent chat turns [{"role", "content"}, ...], oldest first (only used if cfg.history)."""
     if answer_size or top_k:
         cfg = replace(cfg, answer_size=answer_size or cfg.answer_size, top_k=top_k or cfg.top_k)
     final = build_agent(cfg, deps).invoke({
         "question": question, "query": question, "user_id": user_id, "workspace": workspace,
-        "size": cfg.answer_size, "rewrites": 0, "regens": 0, "trace": []})
+        "size": cfg.answer_size, "rewrites": 0, "regens": 0, "trace": [],
+        "history": history or [], "memories": []})
     return Answer(answer=final["answer"], found=final["found"], citations=final.get("citations", []),
                   retrieved=final.get("used") or final.get("docs") or [],
-                  source=final.get("source", "none"), trace=final["trace"])
+                  source=final.get("source", "none"), trace=final["trace"],
+                  memories_used=final.get("memories") or [])

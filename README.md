@@ -5,9 +5,9 @@ in the brain. Upload documents (PDF, Markdown, web URLs) into workspaces, ask qu
 answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) for the roadmap and
 [PROGRESS.md](PROGRESS.md) for what each phase delivered.
 
-**Status: Phase 4 (agentic workflow) done.** Memory over MCP comes in Phase 5.
+**Status: Phase 5 (memory over MCP) done.** Login, deployment and CI come in Phase 6.
 
-## Architecture (Phase 4)
+## Architecture (Phase 5)
 
 ```
  PDF / .md / URL ──► loader ──► clean + chunk ──► BGE embeddings (CPU) ──► Qdrant
@@ -38,6 +38,18 @@ The answer step is a LangGraph agent (`app/agent/`), configured by `AGENT_STRATE
 Strategies follow three papers: Corrective RAG (Yan et al., 2024), Self-RAG (Asai et al., 2023) and
 Adaptive-RAG (Jeong et al., 2024). The agent here is a simplified version of each idea, not a full
 reimplementation.
+
+Memory (`app/memory/`) is our own MCP server, started by the API as a child process:
+
+```
+ FastAPI /ask ─► agent ─► recall ──► MCP client (langchain-mcp-adapters) ──stdio──► memory server
+   user_id from the request header,    tools: add_memory, search_memory_facts, get_memories,
+   never chosen by the model                  delete_memory, clear_memory      └─► Qdrant (facts)
+ after the reply: message ─► gates ─► LLM extracts durable facts ─► safety filter ─► add_memory
+ chat turns (SQLite, per user + session) ─► rewrite follow-up questions into standalone ones
+```
+
+If the memory server is down, answers still work, just without memory.
 
 ## Setup
 
@@ -106,6 +118,21 @@ These samples are small (one question moves a rate by 4 points), so the differen
 are within noise: better retrieval did not visibly change the final answers here. The retrieval
 table above, which uses all 135 questions, is the reliable result. Cost is $0 (free-tier Groq,
 local models).
+
+### Memory (Phase 5)
+
+Scripted checks, real gpt-oss-120b, small hand-written samples (`python eval/memory_eval.py`,
+`eval/results/memory_eval.json`):
+
+| Check | Sample | Result |
+|---|---|---|
+| Extraction: stores durable facts, ignores the rest (incl. secrets, an injection) | 22 messages | 10/10 stored, 0/12 false stores |
+| Fact told in session 1, asked in a new session 2 | 7 scenarios | 7/7 with memory, 0/7 without |
+| User B asks user A's questions | 7 questions | 0 leaks, B's memory list empty |
+| Style preference ("under 25 words"), follow-ups with chat history | 1 and 3 cases | no difference (the checks were too easy, they prove nothing) |
+
+Known flaw: one similarity threshold (0.78) merged two different facts (student / preparing for
+interviews) in the test. Details in PROGRESS.md.
 
 ### Agent strategies (Phase 4)
 

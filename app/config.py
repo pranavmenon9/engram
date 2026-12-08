@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     memory_collection: str = "engram_memories"
     memory_update_threshold: float = 0.78    # BGE-small: changed facts score 0.81-0.93, distinct related facts 0.68-0.73
     memory_duplicate_threshold: float = 0.97  # ...and this similar means "already known"
+    jwt_secret: str = ""          # signs login tokens; set a long random value in .env for any real use
+    jwt_expire_minutes: int = 60 * 24
     sqlite_path: str = "data/engram.db"
     upload_dir: str = "data/uploads"
 

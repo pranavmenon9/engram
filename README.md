@@ -5,9 +5,9 @@ in the brain. Upload documents (PDF, Markdown, web URLs) into workspaces, ask qu
 answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) for the roadmap and
 [PROGRESS.md](PROGRESS.md) for what each phase delivered.
 
-**Status: Phase 5 (memory over MCP) done.** Login, deployment and CI come in Phase 6.
+**Status: Phase 6 (login, UI, Docker, CI) done except the cloud deployment**, which is waiting on a hosting decision (see PROGRESS.md).
 
-## Architecture (Phase 5)
+## Architecture (Phase 6)
 
 ```
  PDF / .md / URL ──► loader ──► clean + chunk ──► BGE embeddings (CPU) ──► Qdrant
@@ -20,7 +20,8 @@ answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) fo
                                          rerank ─► top-5 ─► Groq LLM (gpt-oss) ─► answer with
                                          [file, page] citations, or "I couldn't find this in
                                          your documents"   (RETRIEVAL_MODE: dense | hybrid | hybrid_rerank)
- Streamlit chat page  ──HTTP──►  FastAPI  (/ask, uploads, status)
+ Streamlit chat page  ──HTTP + login token──►  FastAPI  (/auth, /ask, uploads, /memories)
+   every data route reads the user id from the verified JWT, never from the request body or the LLM
 ```
 
 The answer step is a LangGraph agent (`app/agent/`), configured by `AGENT_STRATEGY`:
@@ -51,6 +52,9 @@ Memory (`app/memory/`) is our own MCP server, started by the API as a child proc
 
 If the memory server is down, answers still work, just without memory.
 
+Login: passwords are stored as salted scrypt hashes; `/auth/login` returns a signed JWT (HS256,
+24 h by default) that the UI sends as `Authorization: Bearer ...`. The server keeps no sessions.
+
 ## Setup
 
 ```powershell
@@ -58,8 +62,20 @@ conda create -n engram python=3.11 -y
 conda activate engram
 pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
 copy .env.example .env      # then add your GROQ_API_KEY (free at console.groq.com)
-docker compose up -d        # Qdrant; or leave QDRANT_URL empty in .env to use embedded Qdrant
+docker compose up -d qdrant # Qdrant only; or leave QDRANT_URL empty in .env to use embedded Qdrant
 ```
+
+Set `JWT_SECRET` in `.env` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`); with it empty a
+random key is used per start and everyone is logged out on restart.
+
+### Everything in Docker
+
+```powershell
+docker compose up --build     # UI http://localhost:8501, API docs http://localhost:8000/docs
+```
+
+Needs `.env` with `GROQ_API_KEY` and `JWT_SECRET`. The first question downloads the embedding and
+reranker models into a volume. GitHub Actions builds this image and runs the tests on every push.
 
 ## Try it
 
@@ -67,7 +83,7 @@ docker compose up -d        # Qdrant; or leave QDRANT_URL empty in .env to use e
 python scripts/ingest_folder.py data/sample_docs
 python scripts/search.py "how to reduce overfitting"
 uvicorn app.api.main:app --reload     # API, docs at http://localhost:8000/docs
-streamlit run ui/app.py               # chat page at http://localhost:8501 (needs the API running)
+streamlit run ui/app.py               # chat page at http://localhost:8501 (needs the API running); create an account on first visit
 pytest
 ```
 

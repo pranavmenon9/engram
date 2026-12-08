@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api import main as api
+from tests.conftest import auth
 
 
 @pytest.fixture
@@ -18,7 +19,7 @@ def client(monkeypatch, tmp_path, registry, store, embedder):
 
 def _wait(client, doc_id, user):
     for _ in range(50):
-        d = client.get(f"/documents/{doc_id}", headers={"X-User-Id": user}).json()
+        d = client.get(f"/documents/{doc_id}", headers=auth(user)).json()
         if d["status"] != "processing":
             return d
         time.sleep(0.05)
@@ -26,27 +27,27 @@ def _wait(client, doc_id, user):
 
 
 def test_upload_returns_processing_then_ready(client):
-    r = client.post("/workspaces/w1/documents", headers={"X-User-Id": "alice"},
+    r = client.post("/workspaces/w1/documents", headers=auth("alice"),
                     files={"file": ("n.md", b"# Hi\nhello there world")})
     assert r.status_code == 202 and r.json()["status"] == "processing"
     assert _wait(client, r.json()["id"], "alice")["status"] == "ready"
 
 
 def test_bad_upload_reports_failed_with_reason(client):
-    r = client.post("/workspaces/w1/documents", headers={"X-User-Id": "alice"},
+    r = client.post("/workspaces/w1/documents", headers=auth("alice"),
                     files={"file": ("x.exe", b"zzz")})
     d = _wait(client, r.json()["id"], "alice")
     assert d["status"] == "failed" and "Unsupported" in d["error"]
 
 
 def test_other_user_cannot_see_document(client):
-    r = client.post("/workspaces/w1/documents", headers={"X-User-Id": "alice"},
+    r = client.post("/workspaces/w1/documents", headers=auth("alice"),
                     files={"file": ("n.md", b"# Hi\ntext")})
-    assert client.get(f"/documents/{r.json()['id']}", headers={"X-User-Id": "bob"}).status_code == 404
+    assert client.get(f"/documents/{r.json()['id']}", headers=auth("bob")).status_code == 404
 
 
 def test_requires_exactly_one_source(client):
-    assert client.post("/workspaces/w1/documents").status_code == 400
+    assert client.post("/workspaces/w1/documents", headers=auth("alice")).status_code == 400
 
 
 def test_startup_fails_stuck_documents(registry, monkeypatch):
@@ -58,7 +59,7 @@ def test_startup_fails_stuck_documents(registry, monkeypatch):
 
 
 def test_reupload_same_filename_replaces(client, store, embedder):
-    h = {"X-User-Id": "alice"}
+    h = auth("alice")
     ids = []
     for _ in range(2):
         r = client.post("/workspaces/w1/documents", headers=h,

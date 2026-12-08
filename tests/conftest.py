@@ -40,3 +40,9 @@ def store(embedder):
 @pytest.fixture
 def registry():
     return DocumentRegistry(":memory:")
+
+
+def auth(user_id: str) -> dict:
+    """Request headers for a logged-in user (a real signed token, same as the API issues)."""
+    from app.auth import create_token
+    return {"Authorization": "Bearer " + create_token(user_id)}

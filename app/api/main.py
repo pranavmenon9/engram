@@ -2,8 +2,10 @@
 
 Uploads return immediately with status=processing; the heavy work (parse,
 embed) runs in a background task and the client polls GET /documents/{id}.
-User identity is a placeholder X-User-Id header until JWT login in Phase 6.
+Every data route needs a login token (Authorization: Bearer ...); the user id comes from the
+verified token only (see app/auth.py), so a client cannot name someone else's data.
 """
+import re
 import shutil
 import uuid
 from contextlib import asynccontextmanager
@@ -11,9 +13,10 @@ import threading
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from app.auth import create_token, current_user, get_users
 from app.config import get_settings
 from app.ingestion.embedder import get_embedder
 from app.ingestion.pipeline import process_document, register_source
@@ -59,10 +62,57 @@ def health():
     return {"ok": True}
 
 
+class Credentials(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/auth/signup", status_code=201)
+def signup(c: Credentials):
+    try:
+        user_id = get_users().create(c.username, c.password)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"access_token": create_token(user_id), "token_type": "bearer", "username": c.username.strip().lower()}
+
+
+@app.post("/auth/login")
+def login(c: Credentials):
+    try:
+        user_id = get_users().login(c.username, c.password)
+    except PermissionError as e:
+        raise HTTPException(429, str(e))
+    if user_id is None:
+        raise HTTPException(401, "Wrong username or password")
+    return {"access_token": create_token(user_id), "token_type": "bearer", "username": c.username.strip().lower()}
+
+
+@app.get("/me")
+def me(x_user_id: str = Depends(current_user)):
+    return {"username": get_users().username_of(x_user_id)}
+
+
+@app.get("/workspaces")
+def list_workspaces(x_user_id: str = Depends(current_user)):
+    """The caller's workspaces (a workspace exists once it holds a document)."""
+    return get_registry().workspaces(x_user_id)
+
+
+@app.delete("/documents/{doc_id}")
+def delete_document(doc_id: str, x_user_id: str = Depends(current_user)):
+    if get_registry().get(doc_id, x_user_id) is None:  # also proves the document is the caller's
+        raise HTTPException(404, "Document not found")
+    get_store().delete_document(doc_id)
+    get_registry().delete(doc_id, x_user_id)
+    return {"deleted": True}
+
+
 @app.post("/workspaces/{workspace}/documents", status_code=202)
 async def upload(workspace: str, background: BackgroundTasks,
                  file: UploadFile | None = File(None), url: str | None = Form(None),
-                 x_user_id: str = Header("demo-user")):
+                 x_user_id: str = Depends(current_user)):
+    if not re.fullmatch(r"[\w][\w .-]{0,63}", workspace) or ".." in workspace:
+        raise HTTPException(400, "Workspace names: 1-64 letters, digits, spaces, _ . -")  # it becomes a folder name
     if (file is None) == (url is None):
         raise HTTPException(400, "Send exactly one of: file, url")
     if file is not None:
@@ -82,7 +132,7 @@ async def upload(workspace: str, background: BackgroundTasks,
 
 
 @app.get("/documents/{doc_id}")
-def get_document(doc_id: str, x_user_id: str = Header("demo-user")):
+def get_document(doc_id: str, x_user_id: str = Depends(current_user)):
     doc = get_registry().get(doc_id, x_user_id)
     if doc is None:
         raise HTTPException(404, "Document not found")
@@ -90,7 +140,7 @@ def get_document(doc_id: str, x_user_id: str = Header("demo-user")):
 
 
 @app.get("/workspaces/{workspace}/documents")
-def list_documents(workspace: str, x_user_id: str = Header("demo-user")):
+def list_documents(workspace: str, x_user_id: str = Depends(current_user)):
     return get_registry().list(x_user_id, workspace)
 
 
@@ -103,7 +153,7 @@ class AskRequest(BaseModel):
 
 
 @app.post("/ask")
-def ask(req: AskRequest, background: BackgroundTasks, x_user_id: str = Header("demo-user")):
+def ask(req: AskRequest, background: BackgroundTasks, x_user_id: str = Depends(current_user)):
     """Answer from the caller's own documents only (user_id comes from the header)."""
     if not req.question.strip():
         raise HTTPException(400, "Question is empty")
@@ -143,7 +193,7 @@ def _memory_or_503():
 
 
 @app.get("/memories")
-def list_memories(x_user_id: str = Header("demo-user")):
+def list_memories(x_user_id: str = Depends(current_user)):
     """What Engram remembers about the caller - users can always see their own memories."""
     try:
         return _memory_or_503().list(x_user_id)
@@ -152,7 +202,7 @@ def list_memories(x_user_id: str = Header("demo-user")):
 
 
 @app.delete("/memories/{memory_id}")
-def delete_memory(memory_id: str, x_user_id: str = Header("demo-user")):
+def delete_memory(memory_id: str, x_user_id: str = Depends(current_user)):
     try:
         if not _memory_or_503().delete(x_user_id, memory_id):
             raise HTTPException(404, "Memory not found")
@@ -162,7 +212,7 @@ def delete_memory(memory_id: str, x_user_id: str = Header("demo-user")):
 
 
 @app.delete("/memories")
-def clear_memories(x_user_id: str = Header("demo-user")):
+def clear_memories(x_user_id: str = Depends(current_user)):
     try:
         return {"deleted": _memory_or_503().clear(x_user_id)}
     except MemoryUnavailable as e:

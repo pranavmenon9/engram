@@ -89,6 +89,19 @@ class DocumentRegistry:
             rows = self.conn.execute(q + " ORDER BY created_at", args).fetchall()
         return [dict(r) for r in rows]
 
+    def workspaces(self, user_id: str) -> "list[str]":
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT DISTINCT workspace FROM documents WHERE user_id=? ORDER BY workspace", (user_id,)).fetchall()
+        return [r[0] for r in rows]
+
+    def delete(self, doc_id: str, user_id: str) -> bool:
+        """Only the owner can delete; returns False if there was nothing of theirs to delete."""
+        with self.lock:
+            cur = self.conn.execute("DELETE FROM documents WHERE id=? AND user_id=?", (doc_id, user_id))
+            self.conn.commit()
+        return cur.rowcount > 0
+
 
 _registry: DocumentRegistry | None = None
 

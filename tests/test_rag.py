@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api import main as api
+from tests.conftest import auth
 from app.ingestion.pipeline import process_document, register_source
 from app.rag.answer import NOT_FOUND, SYSTEM_PROMPT, ask, extract_citations, source_tag
 from app.agent.graph import AgentDeps
@@ -79,14 +80,14 @@ def test_ask_endpoint(loaded, store, embedder, monkeypatch):
     monkeypatch.setattr(api, "get_agent_deps", lambda: AgentDeps(
         Retriever(store, embedder, "dense"), {"small": llm, "large": llm}))
     c = TestClient(api.app)
-    r = c.post("/ask", headers={"X-User-Id": "alice"},
+    r = c.post("/ask", headers=auth("alice"),
                json={"question": "what is overfitting", "workspace": "w1"})
     body = r.json()
     assert r.status_code == 200 and body["found"] and body["citations"][0]["file_name"] == "ml.md"
-    assert c.post("/ask", json={"question": "  "}).status_code == 400
-    bad = c.post("/ask", json={"question": "hi", "strategy": "nope"})
+    assert c.post("/ask", headers=auth("alice"), json={"question": "  "}).status_code == 400
+    bad = c.post("/ask", headers=auth("alice"), json={"question": "hi", "strategy": "nope"})
     assert bad.status_code == 400 and "Unknown strategy" in bad.json()["detail"]
-    r2 = c.post("/ask", headers={"X-User-Id": "alice"},
+    r2 = c.post("/ask", headers=auth("alice"),
                 json={"question": "what is overfitting", "workspace": "w1", "strategy": "basic"})
     assert r2.json()["source"] == "documents" and r2.json()["trace"]
 

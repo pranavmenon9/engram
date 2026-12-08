@@ -6,6 +6,7 @@ from qdrant_client import QdrantClient
 
 from app.agent.graph import AgentDeps
 from app.api import main as api
+from tests.conftest import auth
 from app.memory.client import MemoryClient
 from app.memory.extract import EXTRACT
 from app.memory.history import ChatHistory
@@ -48,7 +49,7 @@ def env(loaded, store, embedder, monkeypatch):  # noqa: F811
 
 
 def ask(c, user, question, session="s1", strategy="basic"):
-    r = c.post("/ask", headers={"X-User-Id": user}, json={
+    r = c.post("/ask", headers=auth(user), json={
         "question": question, "workspace": "w1", "session_id": session, "strategy": strategy})
     assert r.status_code == 200, r.text
     return r.json()
@@ -57,7 +58,7 @@ def ask(c, user, question, session="s1", strategy="basic"):
 def test_a_fact_from_one_message_is_remembered_for_the_next_session(env):
     c, llm, _ = env
     ask(c, "alice", "I live in Pune and I am studying overfitting")  # background learning runs after reply
-    assert [m["text"] for m in c.get("/memories", headers={"X-User-Id": "alice"}).json()] == ["User lives in Pune"]
+    assert [m["text"] for m in c.get("/memories", headers=auth("alice")).json()] == ["User lives in Pune"]
     res = ask(c, "alice", "what is overfitting", session="a-new-session")
     assert res["memories_used"] == ["User lives in Pune"]
     assert "User lives in Pune" in llm.answer_prompts[-1]
@@ -66,17 +67,17 @@ def test_a_fact_from_one_message_is_remembered_for_the_next_session(env):
 def test_memories_are_private_to_each_user(env):
     c, _, _ = env
     ask(c, "alice", "I live in Pune and I am studying overfitting")
-    assert c.get("/memories", headers={"X-User-Id": "bob"}).json() == []
+    assert c.get("/memories", headers=auth("bob")).json() == []
     assert ask(c, "bob", "what is overfitting")["memories_used"] == []
-    alice_id = c.get("/memories", headers={"X-User-Id": "alice"}).json()[0]["id"]
-    assert c.delete(f"/memories/{alice_id}", headers={"X-User-Id": "bob"}).status_code == 404
-    assert c.delete("/memories", headers={"X-User-Id": "bob"}).json() == {"deleted": 0}
-    assert len(c.get("/memories", headers={"X-User-Id": "alice"}).json()) == 1
+    alice_id = c.get("/memories", headers=auth("alice")).json()[0]["id"]
+    assert c.delete(f"/memories/{alice_id}", headers=auth("bob")).status_code == 404
+    assert c.delete("/memories", headers=auth("bob")).json() == {"deleted": 0}
+    assert len(c.get("/memories", headers=auth("alice")).json()) == 1
 
 
 def test_user_can_delete_and_clear_their_memories(env):
     c, _, _ = env
-    h = {"X-User-Id": "alice"}
+    h = auth("alice")
     ask(c, "alice", "I live in Pune and I am studying overfitting")
     mid = c.get("/memories", headers=h).json()[0]["id"]
     assert c.delete(f"/memories/{mid}", headers=h).json() == {"deleted": True}
@@ -86,7 +87,7 @@ def test_user_can_delete_and_clear_their_memories(env):
 def test_questions_about_documents_do_not_create_memories(env):
     c, _, _ = env
     ask(c, "alice", "what is overfitting")  # no "I / my": fails the cheap gate, no LLM extraction
-    assert c.get("/memories", headers={"X-User-Id": "alice"}).json() == []
+    assert c.get("/memories", headers=auth("alice")).json() == []
 
 
 def test_follow_up_uses_the_chat_history_of_the_same_session_only(env):
@@ -104,4 +105,4 @@ def test_asking_works_when_memory_is_switched_off(env, monkeypatch):
     monkeypatch.setattr(api, "get_memory_client", lambda: None)
     monkeypatch.setattr(api.get_settings(), "memory_enabled", False)
     assert ask(c, "alice", "what is overfitting")["found"]
-    assert c.get("/memories", headers={"X-User-Id": "alice"}).status_code == 404
+    assert c.get("/memories", headers=auth("alice")).status_code == 404

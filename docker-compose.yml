@@ -1,13 +1,49 @@
-# Phase 0: only Qdrant. Neo4j + Graphiti are added in Phase 5.
+# docker compose up --build      -> UI on :8501, API docs on :8000/docs, Qdrant dashboard on :6333/dashboard
+# Needs a .env (copy .env.example) with GROQ_API_KEY and a long random JWT_SECRET.
 services:
   qdrant:
     image: qdrant/qdrant:latest
     ports:
-      - "6333:6333"   # REST API + dashboard at http://localhost:6333/dashboard
-      - "6334:6334"   # gRPC
+      - "6333:6333"   # REST API + dashboard
     volumes:
       - qdrant_data:/qdrant/storage
     restart: unless-stopped
 
+  api:
+    build: .
+    env_file: .env
+    environment:
+      QDRANT_URL: http://qdrant:6333          # documents AND memories live in the Qdrant server
+      SQLITE_PATH: /srv/data/engram.db
+      UPLOAD_DIR: /srv/data/uploads
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (a long random string)}
+    volumes:
+      - app_data:/srv/data    # users, document status, chat history, uploads
+      - models:/models        # embedding / reranker models, downloaded once
+    depends_on:
+      - qdrant
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+
+  ui:
+    build: .
+    command: ["streamlit", "run", "ui/app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    environment:
+      ENGRAM_API: http://api:8000
+    depends_on:
+      - api
+    ports:
+      - "8501:8501"
+    restart: unless-stopped
+
 volumes:
   qdrant_data:
+  app_data:
+  models:

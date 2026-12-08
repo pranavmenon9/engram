@@ -280,3 +280,44 @@ All scripted, deterministic checks (keywords / counts), real gpt-oss-120b and re
 ### What's left
 - Phase 6 login (JWT), per-user workspaces, UI polish, deploy, Opik tracing, CI; Phase 7 (MCP server for documents) is proposed to be dropped because Phase 5 already exposes an MCP server.
 - Known issues: tiny samples (22 messages, 7 scenarios); style and follow-up checks are not discriminating; the single similarity threshold merges some distinct facts and cannot tell a correction from a new fact; memory extraction uses the small model and an English-only self-reference gate (a message in another language may never be examined); memories have no expiry or confidence; the stdio memory server uses an embedded Qdrant folder, so only one API process can run at a time; Docker/Qdrant server still untested.
+
+## Phase 6: Product, login and packaging (2026-12-08)
+### What was built
+- **JWT login** (`app/auth.py`): sign-up and login endpoints (`/auth/signup`, `/auth/login`, `/me`). Passwords are stored as random-salted scrypt hashes (standard library), compared in constant time; unknown usernames cost the same time as wrong passwords; 5 wrong passwords per username per 5 minutes locks that username out for the window. The server hands out a signed HS256 token (user id in `sub`, expiry 24 h) and every data route gets the user id from the **verified token only** (`Depends(current_user)`). The algorithm is pinned, so forged, expired, wrongly signed and `alg: none` tokens are all rejected. The old `X-User-Id` header no longer identifies anyone.
+- **Per-user workspaces**: `GET /workspaces` lists the caller's workspaces (a workspace exists once it holds a document), workspace names are validated because they become a folder name (no `../`), and `DELETE /documents/{id}` removes a document's chunks and registry row (owner only).
+- **UI rebuilt** (`ui/app.py`, `.streamlit/config.toml`): login / create-account page, dark theme, workspace picker, upload with status, document list with delete, "what I remember about you" panel with forget buttons, source chips (documents / web / memory), a Sources panel with passage text and similarity, a "What the agent did" panel (the agent's trace), New chat. Answers appear word by word.
+- **Docker** (`Dockerfile`, `docker-compose.yml`, `.dockerignore`): one image for API and UI; compose runs Qdrant server, API and UI, with volumes for data and downloaded models. With `QDRANT_URL` set, documents and memories both use the Qdrant server, which also removes the embedded "one process per folder" limit.
+- **CI** (`.github/workflows/ci.yml`): runs `pytest` on every push and PR, and a second job builds the Docker image and validates the compose file.
+- **Tracing**: Opik was dropped by decision; the `trace` returned by `/ask` and shown in the UI already lists each agent step.
+- Tests: 137 pass. New: `tests/test_auth.py` (password hashing, sign-up rules, rate limit, forged/expired/unsigned tokens, routes return 401 without login, and the isolation test below); existing API tests now use real signed tokens.
+- **Isolation test** (`test_two_logged_in_users_never_see_each_others_data`): two users sign up through the API; alice uploads a document, asks about it, and tells the assistant a fact. Bob then cannot read, list, ask about or delete her document, gets no passages or citations, sees none of her memories and cannot delete or clear them, and reusing her chat session id gives him none of her history.
+- Checked by hand: started the API and UI, created an account through the login page, logged in, sent a message; the reply and the learned memory ("User is a data science student") worked end to end, and a request without a token got 401. The test account and memory were deleted afterwards.
+
+### How to run / try it
+- `pytest`
+- `uvicorn app.api.main:app --reload` then `streamlit run ui/app.py`; create an account on the first page.
+- Docker: `docker compose up --build` (needs `.env` with `GROQ_API_KEY` and `JWT_SECRET`).
+
+### Results
+- 137 tests pass locally. Not measured in this phase: latency and accuracy are unchanged from Phases 4-5 (login adds one token check per request; scrypt makes each login or sign-up take roughly 50-100 ms by design, not measured).
+- The Docker image and compose file have **not been run**: Docker is not installed on this machine. The CI docker job will be the first real build.
+
+### Key concepts to understand
+- **Password hashing**: never store passwords; store a slow, salted hash (scrypt). Salt makes identical passwords hash differently; slowness makes guessing expensive after a leak.
+- **JWT**: a signed (not encrypted) token containing the user id and an expiry. The server only checks the signature, so it needs no session store, but it also cannot revoke a token before it expires.
+- **Authentication vs isolation**: login proves who you are; isolation is that every query is filtered by that verified id. Here the id never comes from the client or the LLM, and the test proves it for documents, memories and chat history.
+- **Docker Compose**: describes several containers (Qdrant, API, UI), their network, volumes and environment in one file, so the whole app starts with one command.
+- **CI**: a server that runs the tests on every push, so a broken change is caught immediately, not by a user.
+
+### Interview questions to practise
+- Walk through what happens from clicking "Log in" to a document search. Where is the user id decided, and why can't it be spoofed?
+- Why scrypt (or bcrypt) and not SHA-256 for passwords? What does the salt do?
+- JWT vs server-side sessions: what does each give up? How would you log a user out or revoke a stolen token?
+- Where could one user still leak data to another in this system, and how did you test for it?
+- What happens to chat history and memories if two users pick the same session id?
+- What does your CI check, and what does it not check?
+
+### What's left
+- **Cloud deployment and live link are not done.** The API holds an embedding model, a reranker and a second embedding copy in the memory server, so it needs about 2 GB of RAM; typical free hosting tiers (512 MB) will not run it. Needs a decision (see the options in chat). README demo GIF is also not made yet.
+- Phase 7 (MCP server for documents, DOCX/YouTube) is proposed to be dropped.
+- Known issues: the Docker image, compose file and the CI workflow have never run; answers are not truly streamed (the UI animates the finished answer); a page refresh logs the user out (token lives in the Streamlit session); tokens cannot be revoked before expiry; the login rate limit is kept in memory, so it resets on restart and is per process; documents and memories saved before login existed under the old `demo-user` id are not reachable from any account; no email, password reset or email verification; an empty `JWT_SECRET` falls back to a random per-start key.

@@ -16,7 +16,7 @@ class GroqLLM:
             raise RuntimeError("GROQ_API_KEY is empty - add it to .env")
         self.client = Groq(api_key=api_key)
         self.model = model
-        self.prompt_tokens = self.completion_tokens = 0  # running totals, used by the evaluation
+        self.prompt_tokens = self.completion_tokens = self.calls = 0  # running totals, used by the evaluation
 
     def complete(self, system: str, user: str) -> str:
         resp = self.client.chat.completions.create(
@@ -25,6 +25,7 @@ class GroqLLM:
             reasoning_effort="low",  # gpt-oss models 'think' first; low keeps latency and tokens small
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         )
+        self.calls += 1
         if resp.usage:
             self.prompt_tokens += resp.usage.prompt_tokens
             self.completion_tokens += resp.usage.completion_tokens
@@ -32,7 +33,11 @@ class GroqLLM:
 
 
 @lru_cache
-def get_llm() -> GroqLLM:
+def get_llm_for(size: str) -> GroqLLM:
+    """'small' or 'large' model (both on Groq, names come from settings)."""
     s = get_settings()
-    model = s.groq_model_small if s.answer_model == "small" else s.groq_model_large
-    return GroqLLM(s.groq_api_key, model)
+    return GroqLLM(s.groq_api_key, s.groq_model_small if size == "small" else s.groq_model_large)
+
+
+def get_llm() -> GroqLLM:
+    return get_llm_for(get_settings().answer_model)

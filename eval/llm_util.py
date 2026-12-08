@@ -9,7 +9,7 @@ import re
 import time
 from collections import deque
 
-from groq import APIStatusError, Groq, RateLimitError
+from groq import APIConnectionError, APIStatusError, Groq, RateLimitError
 
 from app.config import get_settings
 
@@ -21,7 +21,7 @@ class DailyLimitReached(Exception):
 class RateLimitedLLM:
     def __init__(self, model: str | None = None, tokens_per_minute: int = 6500):
         s = get_settings()
-        self.client = Groq(api_key=s.groq_api_key, max_retries=0)
+        self.client = Groq(api_key=s.groq_api_key, max_retries=0, timeout=90.0)
         self.model = model or s.groq_model_large
         self.budget = tokens_per_minute
         self.window: deque[list] = deque()  # [timestamp, tokens]
@@ -54,6 +54,9 @@ class RateLimitedLLM:
                 if "per day" in msg or "tokens per day" in msg or "tpd" in msg:
                     raise DailyLimitReached(str(e)) from e
                 time.sleep(15 * (attempt + 1))
+                continue
+            except APIConnectionError:  # includes timeouts and brief internet drops
+                time.sleep(10 * (attempt + 1))
                 continue
             except APIStatusError as e:
                 if e.status_code >= 500:

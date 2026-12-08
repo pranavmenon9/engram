@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from app.api import main as api
 from app.ingestion.pipeline import process_document, register_source
 from app.rag.answer import NOT_FOUND, SYSTEM_PROMPT, ask, extract_citations, source_tag
+from app.agent.graph import AgentDeps
 from app.rag.retrieval import Retriever
 
 
@@ -74,14 +75,20 @@ def test_other_users_documents_never_reach_the_prompt(loaded, store, embedder):
 
 
 def test_ask_endpoint(loaded, store, embedder, monkeypatch):
-    monkeypatch.setattr(api, "get_retriever", lambda: Retriever(store, embedder, "dense"))
-    monkeypatch.setattr(api, "get_llm", lambda: FakeLLM("Noise [ml.md, Overfitting]."))
+    llm = FakeLLM("Noise [ml.md, Overfitting].")
+    monkeypatch.setattr(api, "get_agent_deps", lambda: AgentDeps(
+        Retriever(store, embedder, "dense"), {"small": llm, "large": llm}))
     c = TestClient(api.app)
     r = c.post("/ask", headers={"X-User-Id": "alice"},
                json={"question": "what is overfitting", "workspace": "w1"})
     body = r.json()
     assert r.status_code == 200 and body["found"] and body["citations"][0]["file_name"] == "ml.md"
     assert c.post("/ask", json={"question": "  "}).status_code == 400
+    bad = c.post("/ask", json={"question": "hi", "strategy": "nope"})
+    assert bad.status_code == 400 and "Unknown strategy" in bad.json()["detail"]
+    r2 = c.post("/ask", headers={"X-User-Id": "alice"},
+                json={"question": "what is overfitting", "workspace": "w1", "strategy": "basic"})
+    assert r2.json()["source"] == "documents" and r2.json()["trace"]
 
 
 def test_fullwidth_brackets_are_normalised(loaded, store, embedder):

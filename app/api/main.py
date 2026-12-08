@@ -18,9 +18,8 @@ from app.ingestion.embedder import get_embedder
 from app.ingestion.pipeline import process_document, register_source
 from app.ingestion.status import get_registry
 from app.ingestion.store import get_store
-from app.rag.answer import ask as rag_ask
-from app.rag.llm import get_llm
-from app.rag.retrieval import get_retriever
+from app.agent.graph import STRATEGIES, run_agent
+from app.agent.runtime import get_agent_deps
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -80,6 +79,7 @@ class AskRequest(BaseModel):
     question: str
     workspace: str = "default"
     top_k: int | None = None
+    strategy: str | None = None  # basic | corrective | self_rag | adaptive | full
 
 
 @app.post("/ask")
@@ -87,11 +87,15 @@ def ask(req: AskRequest, x_user_id: str = Header("demo-user")):
     """Answer from the caller's own documents only (user_id comes from the header)."""
     if not req.question.strip():
         raise HTTPException(400, "Question is empty")
+    settings = get_settings()
+    strategy = req.strategy or settings.agent_strategy
+    if strategy not in STRATEGIES:
+        raise HTTPException(400, f"Unknown strategy {strategy!r}; choose one of {sorted(STRATEGIES)}")
     try:
-        llm = get_llm()
+        deps = get_agent_deps()
     except RuntimeError as e:  # e.g. missing GROQ_API_KEY
         raise HTTPException(503, str(e))
-    result = rag_ask(req.question, user_id=x_user_id, workspace=req.workspace,
-                     retriever=get_retriever(), llm=llm,
-                     top_k=req.top_k or get_settings().top_k)
+    result = run_agent(req.question, user_id=x_user_id, workspace=req.workspace,
+                       cfg=STRATEGIES[strategy], deps=deps, answer_size=settings.answer_model,
+                       top_k=req.top_k or settings.top_k)
     return asdict(result)

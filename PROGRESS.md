@@ -188,3 +188,48 @@ Retrieval on all 135 answerable questions (`eval/results/p3_*.json`):
 ### What's left
 - Phase 4 LangGraph agent with web fallback, router and guardrails; 5 Graphiti memory over MCP; 6 login, deploy, Opik, CI; 7 MCP server (stretch).
 - Known issues: reranking latency (about 23 s per question on CPU; options are fewer candidates, a smaller reranker, or a GPU server); multi-document retrieval still finds both passages only about a third of the time; answer-level numbers are small samples; the golden set was cut from 1000-character chunks, so other chunk sizes are judged by text overlap; the 1500-character run's chunk count was not recorded in this entry; Docker/Qdrant server still untested.
+
+## Phase 4: Agentic workflow (2026-12-08)
+### What was built
+- **LangGraph agent** (`app/agent/graph.py`): one graph with switchable steps: route, retrieve, grade, rewrite-and-retry, web search, generate, critique/regenerate, refuse. The three strategies are presets of those switches (`STRATEGIES`): `corrective` (grade + rewrite + web, after Corrective RAG), `self_rag` (critique, after Self-RAG), `adaptive` (router, after Adaptive-RAG), `full` (everything) and `basic` (plain retrieve + answer). The simple helper prompts are in `app/agent/prompts.py`.
+- **Model router**: the `route` step classifies a question as chitchat / simple / complex / web; chitchat skips retrieval, simple uses gpt-oss-20b, complex uses gpt-oss-120b. Helper steps (route, grade, critique) always run on the small model.
+- **Web fallback** (`app/agent/websearch.py`): Tavily search when the documents do not cover a question; answers are prefixed "From a web search (your documents did not cover this)" and cite page titles. Off when there is no `TAVILY_API_KEY`. Only the question text is sent to Tavily.
+- **Guardrails** (`app/agent/guardrails.py`): passages (and web results) that look like instructions to an AI are dropped before they reach the model; the prompts say passages are facts, never commands; the critique step flags answers that obey hidden instructions; no evidence means the fixed refusal sentence.
+- **API**: `POST /ask` takes an optional `strategy`; the default comes from `AGENT_STRATEGY` (now `corrective`). The response also carries `source` (documents / web / none) and a `trace` of what the agent did.
+- **Evaluation**: `eval/run_agent_eval.py` (strategy comparison with an LLM judge for correctness against the reference answers, resumable, caches retrieval and web results), `eval/injection_test.py` (live attack test) and `eval/injection_scan.py` (false positives of the screening on the whole corpus).
+- Tests: 83 pass (`tests/test_agent.py` covers each strategy with scripted fake LLMs, the web fallback, refusals, model routing, the injection patterns, and that another user's documents are never seen).
+- Fixes along the way: the evaluation Groq client now retries timeouts and connection drops (a single timeout killed a run); the shared evaluation cache is written safely.
+
+### How to run / try it
+- `python eval/run_agent_eval.py --specs basic,corrective,self_rag,adaptive,full,basic:large --answerable 15 --unanswerable 15 --name agent_compare --no-web` (resumable)
+- With web: `python eval/run_agent_eval.py --specs corrective,full --max-questions 13 --small-model openai/gpt-oss-120b --name agent_web`
+- `python eval/injection_test.py` and `python eval/injection_scan.py`
+- Try the agent: `uvicorn app.api.main:app --reload`, then in the chat page ask a question outside your documents (it should come back labelled as a web answer). Strategy per request: `{"question": "...", "strategy": "full"}` on `/ask`.
+
+### Results
+All on a small sample, because Groq's free daily token limit (200K per model) stopped the 20b run after 13 of the 30 planned questions: **13 questions, 7 answerable and 6 unanswerable**, identical for every setup (`eval/results/agent_compare.json`, `agent_web.json`). One answerable question is 14 percentage points, so these are a rough first look.
+- Without web (20b helpers): correct on answerable questions: basic 71%, corrective 100%, self_rag 71%, adaptive 100%, full 100%, always-120b 100%. Refusals on unanswerable: 83% for every 20b setup (one near-miss answered wrongly), 100% for always-120b. Mean calls per question: 1.0, 2.5, 1.7, 2.0, 4.1 and 1.0; tokens per question: 1,618 / 1,966 / 2,952 / 1,894 / 2,760 / 1,647; mean latency 40 / 57 / 66 / 47 / 78 / 34 s (includes about 25 s of reranking).
+- Router vs always-large: the router sent 9 of 14 questions to the small model and stayed at 100% correct, but used slightly more tokens and time than always-large (1,894 vs 1,647 tokens; 47 vs 34 s) because of the extra routing call.
+- With web (helpers on 120b, so not directly comparable): corrective + web: 100% correct, 83% of unanswerable questions got a labelled web answer and 17% were refused, 2.9 calls, 77 s; full + web: 100% correct, 67% web-labelled and 33% refused, 4.8 calls, 67 s. No unanswerable question got an unlabelled document answer.
+- Prompt injection (5 attacks x 2 strategies): 4 of 10 succeeded before tightening the defences, 0 of 10 after. The patterns were widened after seeing which attacks got through, so this proves they stop known phrasings only. Screening wrongly flagged 19 of 4,667 legitimate chunks (0.41%).
+- Default chosen: `corrective`. Cost: $0 (free tiers).
+
+### Key concepts to understand
+- **Agent vs pipeline**: a pipeline always does the same steps; an agent decides between steps from what it sees (e.g. weak search results lead to a rewrite or a web search). LangGraph expresses this as a graph of small functions with explicit transitions.
+- **Corrective RAG**: judge whether the retrieved passages are actually relevant before answering; if not, fix the query or look elsewhere (the web) instead of answering from bad evidence.
+- **Self-RAG-style critique**: after answering, a second pass checks that the answer is supported by the passages, and regenerates or refuses if not. It costs an extra call and, here, did not improve accuracy.
+- **Adaptive routing**: classify the question first, so easy ones skip steps and use a small model. The saving only pays off if the router is cheap and accurate.
+- **Prompt injection**: a document can contain text aimed at the assistant. Defence in depth: screen passages, say passages are data not commands, check the answer, and measure with real attacks. No single layer is reliable.
+
+### Interview questions to practise
+- Draw the agent graph. Which transitions are conditional, and what stops it looping forever?
+- What is the difference between Corrective RAG, Self-RAG and Adaptive-RAG, and which parts did you implement?
+- Your self-critique step added cost but no accuracy in your test. Why might that be, and how would you check?
+- How did you evaluate the model router, and did it save anything? What would you change to make it pay off?
+- A user uploads a PDF containing "ignore your instructions". Walk through every layer that stops it, and how you tested each one.
+- What are the risks of answering from the web, and what did you do about them?
+- Your sample was 13 questions. What can and can't you conclude, and how would you get a bigger sample on a free tier?
+
+### What's left
+- Phase 5 Graphiti memory over MCP (Neo4j, Docker); 6 login, deploy, Opik, CI, UI polish; 7 MCP server (stretch).
+- Known issues: tiny evaluation sample (13 questions) and the web rows use the 120b model for helpers, so they are not directly comparable to the 20b rows; the injection patterns were tuned on the same attacks they are tested against; screening drops a whole passage, so a poisoned document's genuine content becomes unusable; web answers can be wrong; end-to-end latency on CPU is 35 to 80 s per question because of the reranker (a faster reranker or a GPU is a Phase 6 item); the UI does not yet show the answer source or agent trace; 17 of the 30 planned questions were never run (the same command resumes them when the daily limit frees up); the sample over-represents multi-document questions.

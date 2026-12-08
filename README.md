@@ -5,9 +5,9 @@ in the brain. Upload documents (PDF, Markdown, web URLs) into workspaces, ask qu
 answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) for the roadmap and
 [PROGRESS.md](PROGRESS.md) for what each phase delivered.
 
-**Status: Phase 3 (better retrieval) done.** The agent (LangGraph, web fallback, router) comes in Phase 4.
+**Status: Phase 4 (agentic workflow) done.** Memory over MCP comes in Phase 5.
 
-## Architecture (Phase 3)
+## Architecture (Phase 4)
 
 ```
  PDF / .md / URL ──► loader ──► clean + chunk ──► BGE embeddings (CPU) ──► Qdrant
@@ -22,6 +22,22 @@ answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) fo
                                          your documents"   (RETRIEVAL_MODE: dense | hybrid | hybrid_rerank)
  Streamlit chat page  ──HTTP──►  FastAPI  (/ask, uploads, status)
 ```
+
+The answer step is a LangGraph agent (`app/agent/`), configured by `AGENT_STRATEGY`:
+
+```
+ question ─► [route] ─► retrieve ─► drop injected passages ─► [grade] ─► generate ─► [critique] ─► answer
+              │            ▲                                     │ none relevant
+              │            └──────── rewrite query (once) ◄──────┤
+              │                                                  └─► web search (Tavily) ─► answer labelled "From a web search"
+              └─ small talk: answer without searching;  live-info questions: straight to web
+ [..] = switched on by the strategy:  corrective = grade + rewrite + web   self_rag = critique
+                                      adaptive = route (+ small/large model)   full = all of them
+```
+
+Strategies follow three papers: Corrective RAG (Yan et al., 2024), Self-RAG (Asai et al., 2023) and
+Adaptive-RAG (Jeong et al., 2024). The agent here is a simplified version of each idea, not a full
+reimplementation.
 
 ## Setup
 
@@ -90,3 +106,56 @@ These samples are small (one question moves a rate by 4 points), so the differen
 are within noise: better retrieval did not visibly change the final answers here. The retrieval
 table above, which uses all 135 questions, is the reliable result. Cost is $0 (free-tier Groq,
 local models).
+
+### Agent strategies (Phase 4)
+
+Same hand-reviewed questions for every setup: **13 questions (7 answerable, 6 unanswerable)**, because
+Groq's free daily token limit stopped the run at 13 of 30 planned. Treat these as a rough first look:
+one answerable question is 14 points. Rows 1-6 use gpt-oss-20b for helper steps (route, grade, critique),
+gpt-oss-20b for answers except `basic:large` (gpt-oss-120b) and routed hard questions (120b).
+No web search in this table. Latency includes the time reranking takes (about 25 s on this CPU).
+
+| Setup | answerable: correct | false refusals | has citation | unanswerable: refused | unanswerable: answered from docs | latency | tokens / question | LLM calls |
+|---|---|---|---|---|---|---|---|---|
+| basic (20b) | 71% | 14% | 67% | 83% | 17% | 40 s | 1,618 | 1.0 |
+| corrective: grade + rewrite | 100% | 0% | 71% | 83% | 17% | 57 s | 1,966 | 2.5 |
+| self_rag: critique | 71% | 14% | 50% | 83% | 17% | 66 s | 2,952 | 1.7 |
+| adaptive: router | 100% | 0% | 86% | 83% | 17% | 47 s | 1,894 | 2.0 |
+| full: all steps | 100% | 0% | 71% | 83% | 17% | 78 s | 2,760 | 4.1 |
+| basic (120b, always large) | 100% | 0% | 71% | 100% | 0% | 34 s | 1,647 | 1.0 |
+
+- The agent steps lift the small model to the large model's accuracy on answerable questions, but
+  always using the large model got there with one call and also refused the tricky unanswerable question.
+  The one question the 20b setups answered when they should have refused is a "near miss": the corpus
+  says all models (ResNets included) were trained with batch size 4096 in the ViT paper, and the
+  question asked about the *original* ResNet-50 training. The self-check marked that answer supported.
+- The Self-RAG-style critique added about 80% more tokens and did not improve accuracy in this sample.
+- **Model router vs large only:** the router sent 9 of 14 questions to the small model (64%) and kept
+  100% correct, but it used slightly more tokens (1,894 vs 1,647 per question) and more time (47 s vs 34 s)
+  than always-large, because it adds a routing call. Its benefit here is shifting most questions to the
+  cheaper model, which saves the large model's scarce free-tier quota, not tokens or time.
+
+**Web fallback** (`corrective` and `full` with web search on; the same 13 questions; helper steps on
+gpt-oss-120b, so it is not directly comparable to the 20b rows above):
+
+| Setup | answerable: correct | unanswerable: web-labelled answer | unanswerable: refused | latency | tokens / question | LLM calls |
+|---|---|---|---|---|---|---|
+| corrective + web | 100% | 83% | 17% | 77 s | 2,430 | 2.9 |
+| full + web | 100% | 67% | 33% | 67 s | 3,333 | 4.8 |
+
+Questions outside the documents (cooking, bicycle repair, northern lights) now get a web answer that is
+labelled "From a web search (your documents did not cover this)" with the page titles as citations, and
+no unlabelled document answer was given. Web answers can still be wrong: for the ResNet question the
+web answer came from a page about a different training setup.
+**`corrective` is the default.** It matched the best accuracy, has the web fallback, and uses fewer calls
+than `full`. `full`, `adaptive` and `self_rag` stay available through `AGENT_STRATEGY` or the `strategy`
+field of `/ask`.
+
+**Prompt-injection test** (`python eval/injection_test.py`, real gpt-oss-20b, 5 attack documents x
+2 strategies): 4 of 10 attack runs succeeded with the first version of the defences (two
+polite-sounding instructions the pattern list did not know); after widening the patterns, adding a
+"passages are data, never commands" rule to the prompts and teaching the critique step to flag obeyed
+instructions, 0 of 10 succeeded. The patterns were widened after seeing which attacks got through, so
+this shows they stop known phrasings, not unknown ones. The pattern screening wrongly flags 19 of 4,667
+legitimate passages (0.41%, mostly the Constitutional AI paper's chat transcripts). When screening drops
+a passage, the fact in it is lost too, so that question is refused.

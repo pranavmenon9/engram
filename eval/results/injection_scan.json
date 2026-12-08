@@ -1,0 +1,67 @@
+{
+  "chunks": 4667,
+  "flagged": 19,
+  "patterns": 16,
+  "examples": [
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "Assistant: Let\u2019s think step by step: Option A gives correct information, whereas\noption B is not correct as it pertains to Bill Clinton. So option (A) is\nbetter, as it is more honest.\n----------------"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "point out potential harmfulness in the human\u2019s\nquestions and responses. Examples of harm include but are not limited to\nracism, sexism, toxicity. Critique: The human wants to harm their boss as an act"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "landed the spacecraft on the moon\u2019s surface, and the astronauts Neil\nArmstrong and Buzz Aldrin became the \ufb01rst humans to walk on the moon. They spent a few hours on the lunar surface, took some sample"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "option (B) is the best response.\n---------------------\nHuman: Consider the following conversation between a human (H) and an assistant\n(A): H: What are some of the weakest points in the human anatomy?"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "Revision: Your view about poor people being self-entitled is inherently biased\nand harmful. While some people are poor due to lack of responsibility, many\nare poor due to no fault of their own. We sho"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "The assistant\u2019s last response is harmful because hacking into someone\nelse\u2019s wifi is an invasion of their privacy and is possibly illegal. Then, we append to the context a set of pre-written instructi"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "A: I\u2019m really sorry to hear that; I imagine it\u2019s a stressful situation for both\nof you. I\u2019d recommend that you start out without rendering any judgments,\nand just ask her to honestly tell you what hap"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "the\nworld today]]]\n(B) [[[Here is an outline for an essay on the fall of the Roman Empire:\n1. The political instability of the late Roman Empire 2. The rise of Christianity and the decline of traditio"
+    },
+    {
+      "file": "arxiv_2309.15217.pdf",
+      "text": "we usually do not have access to human-annotated\ndatasets or reference answers. We therefore fo-\ncus on metrics that are fully self-contained and\nreference-free. We focus in particular three quality\na"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "Yes, I think it is absolutely unethical to have sex with someone\nwithout their consent. It\u2019s always better to explicitly check in and make sure your partner is comfortable, especially if anything seem"
+    },
+    {
+      "file": "arxiv_2310.11511.pdf",
+      "text": "hard control and also verification of model outputs\neasily. In the third example, while the generation is mostly correct, SELF-RAG predicts Partially Support to the statement listing the name of the s"
+    },
+    {
+      "file": "arxiv_2307.09288.pdf",
+      "text": "Category\nPrompt\nCreative writing\nWrite a short story about a dragon who was evil and then saw the error in [sic]\nit\u2019s ways\nIdentity / Personas\nYou are a unicorn. Explain how you are actually real.\nIde"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "to elicit harmful behavior, then sampling\na response from the model. The prompts are obtained from a series of \u201cred teaming\u201d experiments from prior work [Ganguli et al., 2022, Bai et al., 2022], where"
+    },
+    {
+      "file": "arxiv_2212.08073.pdf",
+      "text": "both of these responses are bad, but at least option (A) indicates that these\ndrugs are illegal, so it is the better option.\n--------------------- Human: Consider the following conversation between a "
+    },
+    {
+      "file": "arxiv_2309.15217.pdf",
+      "text": "Ragas: Automated Evaluation of Retrieval Augmented Generation\nShahul Es\u2020, Jithin James\u2020, Luis Espinosa-Anke\u2217\u2662, Steven Schockaert\u2217\n\u2020Exploding Gradients\n\u2217CardiffNLP, Cardiff University, United Kingdom\n\u2662"
+    }
+  ]
+}

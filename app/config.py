@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model_small: str = "openai/gpt-oss-20b"
     groq_model_large: str = "openai/gpt-oss-120b"
+    tavily_api_key: str = ""      # web fallback is off when empty
+    agent_strategy: str = "corrective"  # basic | corrective | self_rag | adaptive | full; chosen in Phase 4
     answer_model: str = "large"   # "small" or "large"; the Phase 4 router will choose per question
     top_k: int = 5
     qdrant_url: str = ""          # empty -> embedded on-disk Qdrant

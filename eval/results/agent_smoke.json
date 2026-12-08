@@ -1,0 +1,44 @@
+{
+  "basic": {
+    "n_answerable": 2,
+    "n_unanswerable": 2,
+    "answerable": {
+      "correct": 0.5,
+      "correct_or_partial": 0.5,
+      "false_refusal": 0.5,
+      "answered_from_web": 0.0,
+      "citation_rate": 1.0
+    },
+    "unanswerable": {
+      "refused": 1.0,
+      "web_labelled": 0.0,
+      "answered_from_docs": 0.0,
+      "chitchat": 0.0
+    },
+    "latency_s_mean": 38.447979509830475,
+    "latency_s_p95": 44.95549821853638,
+    "tokens_per_question": 1674.5,
+    "llm_calls_per_question": 1.0
+  },
+  "full": {
+    "n_answerable": 2,
+    "n_unanswerable": 2,
+    "answerable": {
+      "correct": 1.0,
+      "correct_or_partial": 1.0,
+      "false_refusal": 0.0,
+      "answered_from_web": 0.0,
+      "citation_rate": 0.5
+    },
+    "unanswerable": {
+      "refused": 1.0,
+      "web_labelled": 0.0,
+      "answered_from_docs": 0.0,
+      "chitchat": 0.0
+    },
+    "latency_s_mean": 72.97138458490372,
+    "latency_s_p95": 92.20874285697937,
+    "tokens_per_question": 3065.75,
+    "llm_calls_per_question": 4.0
+  }
+}

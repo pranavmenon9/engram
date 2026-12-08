@@ -46,6 +46,8 @@ def login_page():
                 'searches the web when they fall short, and remembers you.</p></div>', unsafe_allow_html=True)
     _, mid, _ = st.columns([1, 2, 1])
     with mid:
+        if os.environ.get("ENGRAM_DEMO_NOTICE"):
+            st.info(os.environ["ENGRAM_DEMO_NOTICE"])
         tab_in, tab_up = st.tabs(["Log in", "Create account"])
         for tab, path, label in ((tab_in, "/auth/login", "Log in"), (tab_up, "/auth/signup", "Create account")):
             with tab, st.form(path):

@@ -68,6 +68,16 @@ docker compose up -d qdrant # Qdrant only; or leave QDRANT_URL empty in .env to 
 Set `JWT_SECRET` in `.env` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`); with it empty a
 random key is used per start and everyone is logged out on restart.
 
+### Deploy to a Hugging Face Space
+
+The whole app does not fit small hosts (measured about 2.8 GB of RAM once the reranker is loaded), so it targets a free Hugging Face Space (Docker SDK, one container). Create a blank Docker Space, add the secrets `GROQ_API_KEY`, `JWT_SECRET` (and optionally `TAVILY_API_KEY`), then:
+
+```powershell
+.\scripts\deploy_space.ps1 -Space your-hf-username/engram
+```
+
+Free Spaces lose their disk on restart, so accounts, documents and memories reset; the login page says so.
+
 ### Everything in Docker
 
 ```powershell

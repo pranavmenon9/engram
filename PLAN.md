@@ -43,7 +43,11 @@ Each phase ends with a PROGRESS.md update and a stop for review (see CLAUDE.md).
   model only, and unanswerable-from-docs questions are handled
 
 ## Phase 5: Memory with MCP
-- Run the Graphiti MCP server + Neo4j in Docker Compose
+- Build our own MCP memory server (official Python MCP SDK) with tools `add_memory`, `search_memory_facts`,
+  `forget`, storing per-user facts in Qdrant; the agent connects to it as an MCP client (langchain-mcp-adapters).
+  Tool names mirror Graphiti's so Graphiti can replace it later. (Decision 2026-12-08: Graphiti + Neo4j needs
+  Docker and many LLM calls, which does not fit the timeline or Groq's free limits; it is saved for another project.)
+- Short-term memory: recent turns of the current chat are passed to the agent; long-term memory: facts across sessions
 - Agent loads relevant memories before answering and saves new user facts after answering
 - Rules for what is worth remembering (no saving every message); memories are per user
 - **Done when:** a follow-up in a new session uses facts from an earlier one, with a small with/without-memory evaluation
@@ -52,7 +56,7 @@ Each phase ends with a PROGRESS.md update and a stop for review (see CLAUDE.md).
 - JWT login, per-user workspaces, file upload from the UI with status, sources panel, streamed answers
 - A test proving one user can never retrieve another user's documents or memories
 - Opik tracing of every agent step
-- Dockerfiles, GitHub Actions CI (tests + small eval run), deploy (Render / Railway + Qdrant Cloud + Neo4j AuraDB)
+- Dockerfiles, GitHub Actions CI (tests + small eval run), deploy (Render / Railway + Qdrant Cloud)
 - README: architecture diagram, results tables, demo GIF, live link
 - **Done when:** the live link works end to end and CI is green
 

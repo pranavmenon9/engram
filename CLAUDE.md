@@ -60,6 +60,7 @@ it in interviews. Write code and explanations with that in mind.
 - Embeddings: sentence-transformers (BGE, local); reranker: BGE cross-encoder (local)
 - Vector DB: Qdrant (Docker); keyword search: BM25
 - Agent: LangGraph; web fallback: Tavily (free tier)
-- Memory: Graphiti MCP server + Neo4j (Docker), connected via langchain-mcp-adapters
+- Memory: our own MCP memory server (Python MCP SDK, facts in Qdrant), connected via langchain-mcp-adapters
+  (Graphiti + Neo4j was considered and kept for a later project)
 - Evaluation: RAGAS + own retrieval metrics; tracing: Opik
 - Docker Compose, GitHub Actions CI, pytest

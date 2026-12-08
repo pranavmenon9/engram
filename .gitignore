@@ -17,3 +17,4 @@ data/qdrant_eval/
 data/qdrant_eval_*/
 eval/results/*_DRYRUN.json
 eval/pilot*.jsonl
+data/agent_eval_cache.json

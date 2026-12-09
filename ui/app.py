@@ -140,9 +140,12 @@ def sidebar() -> str:
                 with st.spinner("Reading and indexing..."):
                     while (doc := call("GET", f"/documents/{doc_id}").json())["status"] == "processing":
                         time.sleep(0.5)
-                (st.success(f"Ready: {doc['name']} ({doc['num_chunks']} chunks)") if doc["status"] == "ready"
-                 else st.error(f"Failed: {doc['error']}"))
-                st.rerun() if doc["status"] == "ready" else None
+                # plain if/else statements: Streamlit's auto-display chokes on a bare multi-line "x if c else y"
+                if doc["status"] == "ready":
+                    st.toast(f"Ready: {doc['name']} ({doc['num_chunks']} chunks)", icon="✅")
+                    st.rerun()
+                else:
+                    st.error(f"Failed: {doc['error']}")
 
         st.subheader("Documents")
         docs = call("GET", f"/workspaces/{workspace}/documents").json()

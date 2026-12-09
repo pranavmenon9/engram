@@ -105,7 +105,7 @@ def test_signup_then_login_flow(app_env):
     assert c.post("/auth/signup", json={"username": "alice", "password": "password-alice"}).status_code == 400
     assert c.post("/auth/login", json={"username": "alice", "password": "bad-password"}).status_code == 401
     r = c.post("/auth/login", json={"username": "Alice", "password": "password-alice"})
-    assert r.status_code == 200 and c.get("/me", headers={"Authorization": "Bearer " + r.json()["access_token"]}).json() == {"username": "alice"}
+    assert r.status_code == 200 and c.get("/me", headers={"Authorization": "Bearer " + r.json()["access_token"]}).json()["username"] == "alice"
 
 
 def test_two_logged_in_users_never_see_each_others_data(app_env):
@@ -162,3 +162,36 @@ def test_workspace_name_cannot_escape_the_upload_folder(app_env):
     r = c.post("/workspaces/..%2F..%2Fx/documents", headers=alice, files={"file": ("a.md", b"x")})
     assert r.status_code in (400, 404)
     assert c.post("/workspaces/../documents", headers=alice, files={"file": ("a.md", b"x")}).status_code in (400, 404)
+
+
+# ---- daily question cap ---------------------------------------------------------------------
+def test_daily_limit_counts_per_user_and_zero_means_off():
+    users = UserStore(":memory:")
+    assert [users.use_question("a", 2) for _ in range(3)] == [True, True, False]
+    assert users.questions_left("a", 2) == 0
+    assert users.use_question("b", 2)            # another user has their own count
+    assert users.questions_left("b", 2) == 1
+    assert all(users.use_question("a", 0) for _ in range(5)) and users.questions_left("a", 0) is None
+
+
+def test_ask_returns_429_after_the_daily_limit(app_env, monkeypatch):
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "daily_question_limit", 2)
+    c, _ = app_env
+    alice, bob = signup(c, "alice"), signup(c, "bob")
+    body = {"question": "what is overfitting", "workspace": "notes", "strategy": "basic"}
+    assert c.get("/me", headers=alice).json()["questions_left"] == 2
+    assert [c.post("/ask", headers=alice, json=body).status_code for _ in range(3)] == [200, 200, 429]
+    assert c.get("/me", headers=alice).json()["questions_left"] == 0
+    assert c.post("/ask", headers=bob, json=body).status_code == 200   # one user's cap never blocks another
+
+
+def test_groq_rate_limit_becomes_a_clear_503(app_env, monkeypatch):
+    c, _ = app_env
+    alice = signup(c, "alice")
+
+    def boom(*a, **k):
+        raise RuntimeError("Error code: 429 - rate limit reached")
+    monkeypatch.setattr(api, "run_agent", boom)
+    r = c.post("/ask", headers=alice, json={"question": "hi", "workspace": "w"})
+    assert r.status_code == 503 and "quota" in r.json()["detail"]

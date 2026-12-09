@@ -89,7 +89,8 @@ def login(c: Credentials):
 
 @app.get("/me")
 def me(x_user_id: str = Depends(current_user)):
-    return {"username": get_users().username_of(x_user_id)}
+    return {"username": get_users().username_of(x_user_id),
+            "questions_left": get_users().questions_left(x_user_id, get_settings().daily_question_limit)}
 
 
 @app.get("/workspaces")
@@ -165,12 +166,21 @@ def ask(req: AskRequest, background: BackgroundTasks, x_user_id: str = Depends(c
         deps = get_agent_deps()
     except RuntimeError as e:  # e.g. missing GROQ_API_KEY
         raise HTTPException(503, str(e))
+    if not get_users().use_question(x_user_id, settings.daily_question_limit):
+        raise HTTPException(429, f"Daily limit reached ({settings.daily_question_limit} questions per day). "
+                                 "This keeps the shared free AI quota fair for everyone; try again tomorrow (UTC).")
     memory = deps.memory if settings.memory_enabled else None
     cfg = replace(STRATEGIES[strategy], memory=memory is not None, history=True)
     history = get_history()
     past = history.recent(x_user_id, req.session_id)
-    result = run_agent(req.question, user_id=x_user_id, workspace=req.workspace, cfg=cfg, deps=deps,
-                       answer_size=settings.answer_model, top_k=req.top_k or settings.top_k, history=past)
+    try:
+        result = run_agent(req.question, user_id=x_user_id, workspace=req.workspace, cfg=cfg, deps=deps,
+                           answer_size=settings.answer_model, top_k=req.top_k or settings.top_k, history=past)
+    except Exception as e:
+        # The free Groq tier has a daily token cap shared by all users; say so instead of a bare 500.
+        if "429" in str(e) or "rate limit" in str(e).lower():
+            raise HTTPException(503, "The shared AI quota is used up for now. Please try again later.") from e
+        raise
     history.add(x_user_id, req.session_id, "user", req.question)
     history.add(x_user_id, req.session_id, "assistant", result.answer)
     if memory is not None:  # after the response is sent, so learning never slows the answer

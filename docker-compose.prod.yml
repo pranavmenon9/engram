@@ -1,0 +1,22 @@
+# Public server: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Caddy is the only service open to the internet. It gets a free HTTPS certificate for DOMAIN
+# automatically and forwards to the Streamlit UI; the API and Qdrant stay private.
+services:
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"     # needed for the certificate check and the redirect to HTTPS
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env (for example engram-yourname.duckdns.org)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # keeps the certificate across restarts
+      - caddy_config:/config
+    depends_on:
+      - ui
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

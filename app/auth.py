@@ -34,6 +34,10 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, created_at TEXT NOT NULL
 )"""
+_USAGE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS usage (
+    user_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (user_id, day)
+)"""
 
 
 def hash_password(password: str) -> str:
@@ -57,6 +61,7 @@ class UserStore:
         self.failures: dict[str, list[float]] = {}
         with self.lock:
             self.conn.execute(_SCHEMA)
+            self.conn.execute(_USAGE_SCHEMA)
             self.conn.commit()
 
     def create(self, username: str, password: str) -> str:
@@ -97,6 +102,33 @@ class UserStore:
             return row[0]
         self.failures.setdefault(username, []).append(time.time())
         return None
+
+    def use_question(self, user_id: str, limit: int) -> bool:
+        """Count one question for today (UTC). False when the user already used `limit` today.
+        Why: all users share one free Groq budget, so one person must not be able to use it all up.
+        limit 0 switches the cap off. Check and increment happen under one lock, so two
+        simultaneous requests cannot both slip past the limit."""
+        if limit <= 0:
+            return True
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        with self.lock:
+            row = self.conn.execute("SELECT count FROM usage WHERE user_id=? AND day=?", (user_id, today)).fetchone()
+            used = row[0] if row else 0
+            if used >= limit:
+                return False
+            self.conn.execute("INSERT INTO usage VALUES (?,?,1) ON CONFLICT(user_id, day) DO UPDATE SET count=count+1",
+                              (user_id, today))
+            self.conn.commit()
+        return True
+
+    def questions_left(self, user_id: str, limit: int) -> int | None:
+        """How many questions remain today, or None when there is no cap."""
+        if limit <= 0:
+            return None
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        with self.lock:
+            row = self.conn.execute("SELECT count FROM usage WHERE user_id=? AND day=?", (user_id, today)).fetchone()
+        return max(0, limit - (row[0] if row else 0))
 
     def username_of(self, user_id: str) -> str | None:
         with self.lock:

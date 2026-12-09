@@ -25,4 +25,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t engram .
-      - run: cp .env.example .env && JWT_SECRET=ci-only docker compose config --quiet
+      - run: cp .env.example .env && JWT_SECRET=ci-only DOMAIN=example.org docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet

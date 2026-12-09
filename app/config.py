@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     memory_duplicate_threshold: float = 0.97  # ...and this similar means "already known"
     jwt_secret: str = ""          # signs login tokens; set a long random value in .env for any real use
     jwt_expire_minutes: int = 60 * 24
+    daily_question_limit: int = 20  # questions per user per day (UTC); protects the shared free Groq budget; 0 = off
     sqlite_path: str = "data/engram.db"
     upload_dir: str = "data/uploads"
 

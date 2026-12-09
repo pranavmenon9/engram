@@ -1,16 +1,19 @@
-"""Streamlit front end. It only talks to the FastAPI backend over HTTP and holds the login token
-in the browser session (a page refresh logs you out - fine for a demo, noted in the README).
+"""Streamlit front end. It only talks to the FastAPI backend over HTTP. The login token is kept in
+the session and also in a browser cookie, so a page refresh does not log you out.
 
 Run the backend first:  uvicorn app.api.main:app
 Then:                   streamlit run ui/app.py
 """
+import json
 import os
 import time
 import uuid
 
 import httpx
 import streamlit as st
+import streamlit.components.v1 as components
 
+COOKIE = "engram_token"
 API = os.environ.get("ENGRAM_API", "http://localhost:8000")
 SOURCE_LABEL = {"documents": ("📄", "From your documents"), "web": ("🌐", "From the web, not your documents"),
                 "memory": ("🧠", "From what I remember about you")}
@@ -31,17 +34,53 @@ st.markdown("""
 </style>""", unsafe_allow_html=True)
 
 
+def set_cookie(token: str | None) -> None:
+    """Store (or clear) the login token in a browser cookie. Streamlit can read cookies but not set
+    them, so a tiny script in a zero-height frame does it. Why a cookie: session_state is lost on a
+    page refresh. The cookie lives as long as the token (24 h) and is only sent to this site."""
+    if token:
+        js = (f'document.cookie = "{COOKIE}=" + {json.dumps(token)} + "; max-age=86400; path=/; SameSite=Lax"'
+              ' + (location.protocol === "https:" ? "; Secure" : "");')
+    else:
+        js = f'document.cookie = "{COOKIE}=; max-age=0; path=/";'
+    components.html(f"<script>{js}</script>", height=0)
+
+
+def restore_login() -> None:
+    """After a refresh, log in again from the cookie if the backend still accepts the token."""
+    if st.session_state.get("token") or st.session_state.get("logged_out"):
+        return
+    token = st.context.cookies.get(COOKIE)
+    if not token:
+        return
+    try:
+        r = httpx.get(f"{API}/me", headers={"Authorization": f"Bearer {token}"}, timeout=10)
+    except httpx.HTTPError:
+        return
+    if r.status_code == 200:
+        st.session_state.update(token=token, username=r.json()["username"], messages=[],
+                                session_id=uuid.uuid4().hex[:8])
+
+
+def logout() -> None:
+    """`logged_out` stops restore_login from using the old cookie, which this session still sees."""
+    st.session_state.clear()
+    st.session_state.update(logged_out=True, clear_cookie=True)
+    st.rerun()
+
+
 def call(method: str, path: str, **kw):
     """One place for HTTP: adds the token, and logs out cleanly when the token is rejected."""
     headers = {"Authorization": f"Bearer {st.session_state.token}"} if st.session_state.get("token") else {}
     r = httpx.request(method, f"{API}{path}", headers=headers, timeout=kw.pop("timeout", 30), **kw)
     if r.status_code == 401 and st.session_state.get("token"):
-        st.session_state.clear()
-        st.rerun()
+        logout()
     return r
 
 
 def login_page():
+    if st.session_state.pop("clear_cookie", False):
+        set_cookie(None)
     st.markdown('<div class="hero"><h1>🧠 Engram</h1><p>Ask your documents. It cites its sources, '
                 'searches the web when they fall short, and remembers you.</p></div>', unsafe_allow_html=True)
     _, mid, _ = st.columns([1, 2, 1])
@@ -61,8 +100,9 @@ def login_page():
                         st.error("Backend not reachable. Start it with: uvicorn app.api.main:app")
                         return
                     if r.status_code in (200, 201):
+                        st.session_state.pop("logged_out", None)
                         st.session_state.update(token=r.json()["access_token"], username=r.json()["username"],
-                                                messages=[], session_id=uuid.uuid4().hex[:8])
+                                                messages=[], session_id=uuid.uuid4().hex[:8], save_cookie=True)
                         st.rerun()
                     else:
                         st.error(r.json().get("detail", "Something went wrong"))
@@ -71,9 +111,11 @@ def login_page():
 def sidebar() -> str:
     with st.sidebar:
         st.markdown(f"### 🧠 Engram\nSigned in as **{st.session_state.username}**")
+        left = call("GET", "/me", timeout=10).json().get("questions_left")
+        if left is not None:
+            st.caption(f"Questions left today: {left}")
         if st.button("Log out", use_container_width=True):
-            st.session_state.clear()
-            st.rerun()
+            logout()
 
         st.divider()
         st.subheader("Workspace")
@@ -192,7 +234,10 @@ def chat(workspace: str) -> None:
             k: data.get(k) for k in ("citations", "source", "memories_used", "trace")}})
 
 
+restore_login()
 if not st.session_state.get("token"):
     login_page()
 else:
+    if st.session_state.pop("save_cookie", False):
+        set_cookie(st.session_state.token)
     chat(sidebar())

@@ -108,12 +108,19 @@ def login_page():
                         st.error(r.json().get("detail", "Something went wrong"))
 
 
+def show_questions_left() -> None:
+    """Draw the daily-questions counter into its sidebar placeholder."""
+    left = call("GET", "/me", timeout=10).json().get("questions_left")
+    if left is not None:
+        st.session_state.left_box.caption(f"Questions left today: {left}")
+
+
 def sidebar() -> str:
     with st.sidebar:
         st.markdown(f"### 🧠 Engram\nSigned in as **{st.session_state.username}**")
-        left = call("GET", "/me", timeout=10).json().get("questions_left")
-        if left is not None:
-            st.caption(f"Questions left today: {left}")
+        # A placeholder, so chat() can refresh the number right after an answer.
+        st.session_state.left_box = st.empty()
+        show_questions_left()
         if st.button("Log out", use_container_width=True):
             logout()
 
@@ -235,6 +242,7 @@ def chat(workspace: str) -> None:
             show_details(data)
         st.session_state.messages.append({"role": "assistant", "content": data["answer"], **{
             k: data.get(k) for k in ("citations", "source", "memories_used", "trace")}})
+        show_questions_left()
 
 
 restore_login()

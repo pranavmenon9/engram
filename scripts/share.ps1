@@ -28,8 +28,22 @@ function Test-PortFree([int]$port) {
 if (-not (Test-Path .env) -or -not (Select-String -Path .env -Pattern '^GROQ_API_KEY=.+' -Quiet)) {
     throw "Put your GROQ_API_KEY in .env first (copy .env.example to .env)."
 }
-python -c "import uvicorn, streamlit" 2>$null
-if ($LASTEXITCODE -ne 0) { throw "Python packages missing. Run: conda activate engram" }
+# Find a Python that has Engram's packages. A terminal where `conda activate` did not take effect would
+# otherwise pick the base Anaconda Python, which lacks them, so also try the usual engram env locations.
+$py = $null
+$candidates = @()
+$cmd = Get-Command python -ErrorAction SilentlyContinue
+if ($cmd) { $candidates += $cmd.Source }
+foreach ($base in "anaconda3", "miniconda3", "Anaconda3", "Miniconda3") {
+    $candidates += "$env:USERPROFILE\$base\envs\engram\python.exe"
+}
+foreach ($c in $candidates) {
+    if (-not (Test-Path $c)) { continue }
+    & $c -c "import uvicorn, streamlit, qdrant_client, jwt" 2>$null
+    if ($LASTEXITCODE -eq 0) { $py = $c; break }
+}
+if (-not $py) { throw "No Python with Engram's packages found. Create the env as described in the README (conda env 'engram')." }
+Write-Host "Using Python: $py"
 foreach ($p in $ApiPort, $UiPort) {
     if (-not (Test-PortFree $p)) { throw "Port $p is already in use. Stop that program or pass -ApiPort / -UiPort." }
 }
@@ -66,7 +80,7 @@ if ($tunnel) {
 $procs = @()
 try {
     Write-Host "Starting the API (the first start loads the models, about a minute)..."
-    $procs += Start-Process python -ArgumentList "-m", "uvicorn", "app.api.main:app", "--host", "127.0.0.1", "--port", $ApiPort `
+    $procs += Start-Process $py -ArgumentList "-m", "uvicorn", "app.api.main:app", "--host", "127.0.0.1", "--port", $ApiPort `
         -RedirectStandardOutput "$logs\api.out.log" -RedirectStandardError "$logs\api.err.log" -WindowStyle Hidden -PassThru
     $up = $false
     for ($i = 0; $i -lt 90 -and -not $up; $i++) {
@@ -76,7 +90,7 @@ try {
     if (-not $up) { throw "The API did not start. Look at data\logs\api.err.log" }
 
     Write-Host "Starting the web page..."
-    $procs += Start-Process python -ArgumentList "-m", "streamlit", "run", "ui/app.py", "--server.port", $UiPort, "--server.headless", "true", `
+    $procs += Start-Process $py -ArgumentList "-m", "streamlit", "run", "ui/app.py", "--server.port", $UiPort, "--server.headless", "true", `
         "--browser.gatherUsageStats", "false" `
         -RedirectStandardOutput "$logs\ui.out.log" -RedirectStandardError "$logs\ui.err.log" -WindowStyle Hidden -PassThru
 

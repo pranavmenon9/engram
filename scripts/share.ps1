@@ -39,8 +39,12 @@ foreach ($base in "anaconda3", "miniconda3", "Anaconda3", "Miniconda3") {
 }
 foreach ($c in $candidates) {
     if (-not (Test-Path $c)) { continue }
+    # A failing import writes to stderr, which Windows PowerShell 5.1 turns into a fatal error under "Stop".
+    $ErrorActionPreference = "Continue"
     & $c -c "import uvicorn, streamlit, qdrant_client, jwt" 2>$null
-    if ($LASTEXITCODE -eq 0) { $py = $c; break }
+    $ok = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = "Stop"
+    if ($ok) { $py = $c; break }
 }
 if (-not $py) { throw "No Python with Engram's packages found. Create the env as described in the README (conda env 'engram')." }
 Write-Host "Using Python: $py"

@@ -45,8 +45,15 @@ if (-not $env:JWT_SECRET) { $env:JWT_SECRET = [IO.File]::ReadAllText($keyFile).T
 
 $tunnel = $null
 if (-not $NoTunnel) {
-    if (Get-Command cloudflared -ErrorAction SilentlyContinue) { $tunnel = "cloudflared" }
+    # A terminal opened before the install still has the old PATH, so also look where winget puts it.
+    $found = Get-Command cloudflared -ErrorAction SilentlyContinue
+    if ($found) { $tunnel = $found.Source }
     else {
+        foreach ($dir in "$env:ProgramFiles\cloudflared", "${env:ProgramFiles(x86)}\cloudflared", "$env:LOCALAPPDATA\Microsoft\WinGet\Links") {
+            if (Test-Path "$dir\cloudflared.exe") { $tunnel = "$dir\cloudflared.exe"; break }
+        }
+    }
+    if (-not $tunnel) {
         Write-Host "cloudflared is not installed, so there will be no public link (local only)." -ForegroundColor Yellow
         Write-Host "Install it once with:  winget install --id Cloudflare.cloudflared   then run this script again."
     }
@@ -78,7 +85,7 @@ try {
 
     if ($tunnel) {
         $tlog = "$logs\tunnel.err.log"
-        $procs += Start-Process cloudflared -ArgumentList "tunnel", "--no-autoupdate", "--url", "http://localhost:$UiPort" `
+        $procs += Start-Process $tunnel -ArgumentList "tunnel", "--no-autoupdate", "--url", "http://localhost:$UiPort" `
             -RedirectStandardOutput "$logs\tunnel.out.log" -RedirectStandardError $tlog -WindowStyle Hidden -PassThru
         $link = $null
         for ($i = 0; $i -lt 30 -and -not $link; $i++) {

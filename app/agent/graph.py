@@ -1,6 +1,6 @@
 """The agent: one LangGraph graph whose steps can be switched on and off.
 
-    route? -> retrieve -> grade? -> (rewrite -> retrieve)? -> generate -> critique? -> answer
+    route? -> (followup: rework the previous answer) | retrieve -> grade? -> (rewrite -> retrieve)? -> generate -> critique? -> answer
                               \\-> web search -> generate from web results (labelled) -> answer
 
 The three strategies from the papers are just different switch settings of this one graph, so
@@ -66,6 +66,7 @@ class AgentDeps:
 
 class State(TypedDict, total=False):
     question: str
+    asked: str   # the message exactly as the user typed it (question may be rewritten by contextualize)
     query: str
     user_id: str
     workspace: str
@@ -102,6 +103,14 @@ def _json(text: str) -> dict | None:
 
 
 MAX_MEMORIES = 8  # a personal profile is small: with this few facts we show all of them
+
+
+def _last_answer(history: list | None) -> str:
+    """The most recent real answer in the chat (refusals do not count), or "" if there is none."""
+    for turn in reversed(history or []):
+        if turn["role"] == "assistant" and not turn["content"].startswith("I couldn't find this"):
+            return turn["content"][:4000]
+    return ""
 
 
 def _refusal(why: str) -> dict:
@@ -141,17 +150,35 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
                 "trace": [f"history: rewrote the follow-up as {q!r}" if changed else "history: question already standalone"]}
 
     def route(s: State) -> dict:
-        out = _json(small.complete(prompts.ROUTE, s["question"])) or {}
+        previous = _last_answer(s.get("history"))
+        shown = s.get("asked") or s["question"]
+        if previous:  # let the router see what "that" or "it" could refer to
+            shown = f"Previous answer (start): {previous[:300]}\n\nLatest message: {shown}"
+        out = _json(small.complete(prompts.ROUTE, shown)) or {}
         r = out.get("route")
-        if r not in ("chitchat", "simple", "complex", "web"):
+        if r not in ("chitchat", "simple", "complex", "web", "followup"):
             r = "complex"  # unclear: take the most careful path
-        size = "small" if r in ("chitchat", "simple") else "large"
+        if r == "followup" and not previous:
+            r = "complex"  # nothing to rework yet
+        size = "small" if r in ("chitchat", "simple") else "large"  # a followup also gets the large model
         return {"route": r, "size": size, "trace": [f"route: {r} -> {size} model"]}
 
     def chitchat(s: State) -> dict:
         reply = small.complete(prompts.CHITCHAT, s["question"]).strip()
         return {"answer": reply, "found": True, "source": "none", "citations": [], "used": [],
                 "trace": ["chitchat: answered without searching"]}
+
+    def rework(s: State) -> dict:
+        """Follow-ups like "visualize that" work on the previous answer: searching again would find
+        generic pages that do not match what the user just read."""
+        previous = _last_answer(s.get("history"))
+        text = normalize_brackets(llm_for(s).complete(
+            prompts.REWORK,
+            f"Previous answer:\n{previous}\n\nUser request: {s.get('asked') or s['question']}").strip())
+        if text.startswith("I couldn't find this"):
+            return {"found": False, "trace": ["rework: needs new facts, falling back to search"]}
+        return {"answer": text, "found": True, "source": "chat", "citations": [], "used": [],
+                "trace": ["rework: answered from the previous answer, no search"]}
 
     def retrieve(s: State) -> dict:
         hits = deps.retriever.search(user_id=s["user_id"], workspace=s["workspace"],
@@ -244,7 +271,12 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
     def route_next(s: State) -> str:
         if s["route"] == "chitchat":
             return "chitchat"
+        if s["route"] == "followup":
+            return "rework"
         return "web_search" if s["route"] == "web" and can_web else "retrieve"
+
+    def rework_next(s: State) -> str:
+        return "end" if s["found"] else "retrieve"
 
     def grade_next(s: State) -> str:
         if s["relevant"]:
@@ -289,7 +321,9 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
     if cfg.route:
         g.add_node("route", route)
         g.add_node("chitchat", chitchat)
-        route_targets = {"chitchat": "chitchat", "retrieve": "retrieve"}
+        g.add_node("rework", rework)
+        g.add_conditional_edges("rework", rework_next, {"end": END, "retrieve": "retrieve"})
+        route_targets = {"chitchat": "chitchat", "retrieve": "retrieve", "rework": "rework"}
         if can_web:
             route_targets["web_search"] = "web_search"
         g.add_conditional_edges("route", route_next, route_targets)
@@ -334,7 +368,7 @@ def run_agent(question: str, *, user_id: str, workspace: str, cfg: AgentConfig, 
     if answer_size or top_k:
         cfg = replace(cfg, answer_size=answer_size or cfg.answer_size, top_k=top_k or cfg.top_k)
     final = build_agent(cfg, deps).invoke({
-        "question": question, "query": question, "user_id": user_id, "workspace": workspace,
+        "question": question, "asked": question, "query": question, "user_id": user_id, "workspace": workspace,
         "size": cfg.answer_size, "rewrites": 0, "regens": 0, "trace": [],
         "history": history or [], "memories": []})
     return Answer(answer=final["answer"], found=final["found"], citations=final.get("citations", []),

@@ -16,7 +16,8 @@ import streamlit.components.v1 as components
 COOKIE = "engram_token"
 API = os.environ.get("ENGRAM_API", "http://localhost:8000")
 SOURCE_LABEL = {"documents": ("📄", "From your documents"), "web": ("🌐", "From the web, not your documents"),
-                "memory": ("🧠", "From what I remember about you")}
+                "memory": ("🧠", "From what I remember about you"),
+                "chat": ("💬", "Reworked from my previous answer, no new search")}
 
 st.set_page_config(page_title="Engram", page_icon="🧠", layout="wide")
 st.markdown("""

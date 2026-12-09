@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     retrieval_mode: str = "hybrid_rerank"  # "dense" | "hybrid" | "hybrid_rerank"; best on the golden set (Phase 3)
     reranker_model: str = "BAAI/bge-reranker-base"
-    rerank_candidates: int = 20    # how many fused candidates the reranker re-scores
+    rerank_candidates: int = 10    # fused candidates the reranker re-scores; 10 kept hit@5 at 0.941 and halved latency (Phase 6)
     chunk_size: int = 1000        # characters
     chunk_overlap: int = 150
     memory_enabled: bool = True   # long-term memory (MCP memory server) + chat history

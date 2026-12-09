@@ -46,3 +46,13 @@ def auth(user_id: str) -> dict:
     """Request headers for a logged-in user (a real signed token, same as the API issues)."""
     from app.auth import create_token
     return {"Authorization": "Bearer " + create_token(user_id)}
+
+
+@pytest.fixture(autouse=True)
+def fresh_user_store(monkeypatch):
+    """Every test gets its own empty user store. Without this the daily question cap (and any
+    accounts) would be shared between tests through the real SQLite file."""
+    from app.api import main as api
+    from app.auth import UserStore
+    store = UserStore(":memory:")
+    monkeypatch.setattr(api, "get_users", lambda: store)

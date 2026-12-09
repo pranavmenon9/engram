@@ -1,0 +1,42 @@
+{
+  "name": "p6_rerank_minilm",
+  "date": "2026-12-09",
+  "reviewed": true,
+  "config": {
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "chunk_size": 1000,
+    "chunk_overlap": 150,
+    "top_k": 5,
+    "search": "hybrid_rerank",
+    "match": "chunk",
+    "reranker": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  },
+  "n_questions": {
+    "single_doc": 95,
+    "multi_doc": 40,
+    "unanswerable": 24
+  },
+  "retrieval": {
+    "all": {
+      "n": 135,
+      "hit@5": 0.9259259259259259,
+      "MRR": 0.8113580246913579,
+      "doc_hit@5": 0.9925925925925926,
+      "all_gold@5": 0.3,
+      "retrieval_s_mean": 4.491745362458405
+    },
+    "single_doc": {
+      "n": 95,
+      "hit@5": 0.9263157894736842,
+      "MRR": 0.8170175438596491,
+      "doc_hit@5": 0.9894736842105263
+    },
+    "multi_doc": {
+      "n": 40,
+      "hit@5": 0.925,
+      "MRR": 0.7979166666666666,
+      "doc_hit@5": 1.0,
+      "all_gold@5": 0.3
+    }
+  }
+}

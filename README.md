@@ -5,7 +5,7 @@ in the brain. Upload documents (PDF, Markdown, web URLs) into workspaces, ask qu
 answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) for the roadmap and
 [PROGRESS.md](PROGRESS.md) for what each phase delivered.
 
-**Status: Phase 6 (login, UI, Docker, CI) done except the cloud deployment**, which is waiting on a hosting decision (see PROGRESS.md).
+**Status: Phase 6 (login, UI, Docker, CI) done.** There is no always-on public site: the free hosts that fit this app either need a card or have dropped free Docker hosting (see "Run it and share a link" below). It runs on a laptop with one command and can be shared with a public link while that laptop is on.
 
 ## Architecture (Phase 6)
 
@@ -16,7 +16,7 @@ answers, with web-search fallback and per-user memory. See [PLAN.md](PLAN.md) fo
  search(user, workspace, query) ── always filtered by user_id + workspace ──┘
 
  question ─► dense search (Qdrant) ──┐
-          └► BM25 keyword search ───┴─► Reciprocal Rank Fusion (top 20) ─► BGE cross-encoder
+          └► BM25 keyword search ───┴─► Reciprocal Rank Fusion (top 10) ─► BGE cross-encoder
                                          rerank ─► top-5 ─► Groq LLM (gpt-oss) ─► answer with
                                          [file, page] citations, or "I couldn't find this in
                                          your documents"   (RETRIEVAL_MODE: dense | hybrid | hybrid_rerank)
@@ -68,15 +68,24 @@ docker compose up -d qdrant # Qdrant only; or leave QDRANT_URL empty in .env to 
 Set `JWT_SECRET` in `.env` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`); with it empty a
 random key is used per start and everyone is logged out on restart.
 
-### Deploy to a Hugging Face Space
-
-The whole app does not fit small hosts (measured about 2.8 GB of RAM once the reranker is loaded), so it targets a free Hugging Face Space (Docker SDK, one container). Create a blank Docker Space, add the secrets `GROQ_API_KEY`, `JWT_SECRET` (and optionally `TAVILY_API_KEY`), then:
+### Run it and share a link (free, no card)
 
 ```powershell
-.\scripts\deploy_space.ps1 -Space your-hf-username/engram
+conda activate engram
+.\scripts\share.ps1            # starts API + UI, prints http://localhost:8501 and a public https link
 ```
 
-Free Spaces lose their disk on restart, so accounts, documents and memories reset; the login page says so.
+The public link comes from a free Cloudflare quick tunnel (install once: `winget install --id Cloudflare.cloudflared`; no
+account). Everything stays on your disk (`data/`), so accounts, documents and memories survive restarts, but the link works
+only while the laptop and the script are running, and visitors use your laptop's CPU and your Groq quota
+(`DAILY_QUESTION_LIMIT` in `.env` caps each user, default 20 questions a day). Without cloudflared the script runs local-only.
+
+### Why there is no always-on hosting
+
+The whole app needs about 2.8 GB of RAM (measured, reranker loaded). Checked on 2026-12-09: Hugging Face now lists Docker Spaces as a
+paid feature (only static Spaces are free), and Oracle's free server needs a card to sign up. Both are prepared and kept in the repo for
+anyone who can use them: `scripts/deploy_space.ps1` (Hugging Face Docker Space) and `docs/DEPLOY_ORACLE.md` with
+`docker-compose.prod.yml` (a public server with automatic HTTPS and a permanent disk).
 
 ### Everything in Docker
 
@@ -110,11 +119,15 @@ Embeddings: BGE-small, chunks of 1000 characters, top-5, reranker: BAAI/bge-rera
 |---|---|---|---|---|---|---|
 | Dense (Phase 2 baseline) | 0.844 | 0.695 | 0.956 | 0.821 | 0.350 | 0.4 s |
 | Hybrid (dense + BM25, RRF) | 0.889 | 0.779 | 0.985 | 0.884 | 0.325 | 0.5 s |
-| **Hybrid + rerank (default)** | **0.941** | **0.804** | **0.993** | **0.947** | 0.325 | 23.3 s |
+| Hybrid + rerank, 20 candidates | 0.941 | 0.804 | 0.993 | 0.947 | 0.325 | 23.3 s |
+| **Hybrid + rerank, 10 candidates (default)** | **0.941** | **0.815** | **0.993** | 0.937 | 0.400 | 10.8 s |
+| Hybrid + rerank, MiniLM reranker, 20 candidates | 0.926 | 0.811 | 0.993 | 0.926 | 0.300 | 4.5 s |
 
 Hybrid search adds exact-term matching to meaning-based search, and the cross-encoder reranker then
-re-reads the top 20 candidates, which lifts hit@5 by 10 points over the baseline. Reranking
-costs about 23 s per question on a CPU-only laptop, so it is the accurate setting, not the fast one.
+re-reads the fused candidates, which lifts hit@5 by 10 points over the baseline. Reranking is the slow part on a
+CPU-only laptop; re-scoring 10 candidates instead of 20 kept hit@5 at 0.941 and cut retrieval time from 23.3 s to 10.8 s
+(each row is one run on the same laptop at different times, so timings are indicative; the quality numbers are exact for this question set).
+A small reranker (MiniLM) is faster still but loses 1.5 points of hit@5 (2 questions out of 135).
 Finding *both* passages of a multi-document question did not improve with any setup (0.325 to 0.350);
 that needs a different approach (Phase 4).
 

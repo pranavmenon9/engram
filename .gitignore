@@ -20,3 +20,7 @@ eval/pilot*.jsonl
 data/agent_eval_cache.json
 
 data/qdrant_memory/
+
+# laptop launch (scripts/share.ps1): login signing key and logs
+data/.jwt_secret
+data/logs/

@@ -9,9 +9,15 @@ Categories:
 - simple: asks for one fact or definition that is probably in a single passage.
 - complex: needs several facts combined, a comparison, or reasoning across documents.
 - web: asks for live or very recent information (news, today's weather, scores, prices).
-- followup: only when a previous answer is shown: asks to redo, reformat, simplify, summarize, translate,
-  visualize (diagram, table) or give an example of that previous answer, so no new facts are needed.
-Reply with JSON only: {"route": "chitchat" | "simple" | "complex" | "web" | "followup"}"""
+Reply with JSON only: {"route": "chitchat" | "simple" | "complex" | "web"}"""
+
+FOLLOWUP = """You decide how to handle the user's latest message in a chat, given the assistant's previous answer.
+Reply {"followup": true} if the message refers back to what was just said ("that", "it", "this", "the above",
+"the same") AND asks to transform it: redo, reformat, shorten, simplify, summarize, translate, visualize
+(diagram, tree, table), or illustrate it with an example. Doing that needs no new facts.
+Reply {"followup": false} if it is a new question, or asks for facts the previous answer does not contain.
+Examples: "visualize that as a diagram" -> true; "explain it simpler" -> true; "what is dropout?" -> false.
+Reply with JSON only."""
 
 GRADE = """You judge search results. For the question, decide which numbered passages contain information that helps answer it.
 Be strict: a passage that is only on the same general topic is NOT relevant.
@@ -56,7 +62,7 @@ REWORK = f"""You help the user work with YOUR PREVIOUS ANSWER shown below (refor
 visualize as a text diagram or table, give an example or practice questions about it).
 Rules:
 1. Use only the facts in the previous answer. Do not add new facts about the documents.
-2. Keep any [source] citations you reuse exactly as they were.
+2. Keep any [source] citations you reuse exactly as they were. Never add a citation that is not in the previous answer.
 3. You may draw plain-text diagrams (use a code block) and invent clearly made-up toy examples to illustrate it.
 4. If the request needs facts that are not in the previous answer, reply with exactly: {NOT_FOUND}"""
 

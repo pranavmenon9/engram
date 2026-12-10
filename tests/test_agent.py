@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from app.agent import prompts
@@ -16,7 +18,8 @@ class Script:
     def complete(self, system, user):
         for key, marker in (("route", "Classify the user's message"), ("grade", "You judge search results"),
                             ("rewrite", "Rewrite the question"), ("condense", "Rewrite the user's latest message"), ("critique", "You check an answer"),
-                            ("chitchat", "You are Engram"), ("rework", "YOUR PREVIOUS ANSWER"), ("web", "web search results"),
+                            ("chitchat", "You are Engram"), ("followup", "You decide how to handle the user's latest message"),
+                            ("rework", "YOUR PREVIOUS ANSWER"), ("web", "web search results"),
                             ("answer", "numbered passages")):
             if marker in system:
                 self.calls.append((key, user))
@@ -152,36 +155,49 @@ def run_with_history(cfg, d, q, history):
     return run_agent(q, user_id="alice", workspace="w", cfg=cfg, deps=d, history=history)
 
 
+# The app's default strategy is "corrective" (no router), so the follow-up check must work without one.
+FOLLOW = replace(STRATEGIES["corrective"], followup=True)
+
+
 def test_followup_reworks_previous_answer_without_searching(retriever):
-    small = Script("s", route='{"route": "followup"}')
+    small = Script("s", followup='{"followup": true}')
     large = Script("l", rework="noise -> model")
 
     class NoSearch:
         def search(self, **_):
             raise AssertionError("a follow-up must not search")
-    res = run_with_history(STRATEGIES["adaptive"], AgentDeps(NoSearch(), {"small": small, "large": large}),
+    res = run_with_history(FOLLOW, AgentDeps(NoSearch(), {"small": small, "large": large}),
                            "draw that as a diagram", HISTORY)
     assert res.found and res.source == "chat" and "noise" in res.answer
     assert "memorises noise" in large.calls[0][1]  # the previous answer was given to the model
 
 
-def test_followup_without_previous_answer_is_treated_as_a_normal_question(retriever):
-    small, large = Script("s", route='{"route": "followup"}'), Script("l", answer="B [ml.md, Overfitting].")
-    res = run_with_history(STRATEGIES["adaptive"], deps(retriever, small, large), "draw that", [])
-    assert res.source == "documents" and "rework" not in large.kinds()
+def test_followup_check_is_skipped_when_there_is_no_previous_answer(retriever):
+    small = Script("s", followup='{"followup": true}', grade='{"relevant": [1]}')
+    large = Script("l", answer="B [ml.md, Overfitting].")
+    res = run_with_history(FOLLOW, deps(retriever, small, large), "draw that", [])
+    assert res.source == "documents" and "followup" not in small.kinds()  # no wasted model call
 
 
 def test_followup_ignores_refusals_as_previous_answer(retriever):
     history = [{"role": "assistant", "content": NOT_FOUND}]
-    small, large = Script("s", route='{"route": "followup"}'), Script("l", answer="B [ml.md, Overfitting].")
-    res = run_with_history(STRATEGIES["adaptive"], deps(retriever, small, large), "draw that", history)
+    small = Script("s", followup='{"followup": true}', grade='{"relevant": [1]}')
+    res = run_with_history(FOLLOW, deps(retriever, small, Script("l", answer="B [ml.md, Overfitting].")),
+                           "draw that", history)
     assert res.source == "documents"
 
 
+def test_a_new_question_after_an_answer_still_searches(retriever):
+    small = Script("s", followup='{"followup": false}', grade='{"relevant": [1]}')
+    res = run_with_history(FOLLOW, deps(retriever, small, Script("l", answer="It is [ml.md, Overfitting].")),
+                           "what is dropout", HISTORY)
+    assert res.source == "documents" and small.kinds()[0] == "followup"
+
+
 def test_followup_that_needs_new_facts_falls_back_to_search(retriever):
-    small = Script("s", route='{"route": "followup"}')
+    small = Script("s", followup='{"followup": true}', grade='{"relevant": [1]}')
     large = Script("l", rework=NOT_FOUND, answer="It memorises noise [ml.md, Overfitting].")
-    res = run_with_history(STRATEGIES["adaptive"], deps(retriever, small, large), "and what about dropout", HISTORY)
+    res = run_with_history(FOLLOW, deps(retriever, small, large), "and what about dropout", HISTORY)
     assert res.found and res.source == "documents" and large.kinds() == ["rework", "answer"]
 
 

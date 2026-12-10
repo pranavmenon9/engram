@@ -89,7 +89,10 @@ def login(c: Credentials):
 
 @app.get("/me")
 def me(x_user_id: str = Depends(current_user)):
-    return {"username": get_users().username_of(x_user_id),
+    name = get_users().username_of(x_user_id)
+    if name is None:  # a valid token for an account that no longer exists (e.g. the database was reset)
+        raise HTTPException(401, "Account not found; log in again", headers={"WWW-Authenticate": "Bearer"})
+    return {"username": name,
             "questions_left": get_users().questions_left(x_user_id, get_settings().daily_question_limit)}
 
 
@@ -170,7 +173,7 @@ def ask(req: AskRequest, background: BackgroundTasks, x_user_id: str = Depends(c
         raise HTTPException(429, f"Daily limit reached ({settings.daily_question_limit} questions per day). "
                                  "This keeps the shared free AI quota fair for everyone; try again tomorrow (UTC).")
     memory = deps.memory if settings.memory_enabled else None
-    cfg = replace(STRATEGIES[strategy], memory=memory is not None, history=True)
+    cfg = replace(STRATEGIES[strategy], memory=memory is not None, history=True, followup=True)
     history = get_history()
     past = history.recent(x_user_id, req.session_id)
     try:

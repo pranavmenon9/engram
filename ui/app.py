@@ -22,16 +22,71 @@ SOURCE_LABEL = {"documents": ("📄", "From your documents"), "web": ("🌐", "F
 st.set_page_config(page_title="Engram", page_icon="🧠", layout="wide")
 st.markdown("""
 <style>
-  .block-container {padding-top: 2rem; max-width: 980px;}
-  h1 {letter-spacing: -0.5px;}
-  .hero {text-align:center; padding: 2.5rem 0 1rem;}
-  .hero h1 {font-size: 3rem; margin-bottom: .2rem;}
-  .hero p {color:#9aa0b5; font-size:1.05rem;}
-  .chip {display:inline-block; padding:2px 10px; border-radius:999px; font-size:.78rem;
-         background:#232846; color:#b9bfff; margin:0 6px 6px 0;}
-  .doc {display:flex; justify-content:space-between; font-size:.88rem; padding:2px 0;}
-  [data-testid="stSidebar"] {border-right: 1px solid #232634;}
-  div[data-testid="stChatMessage"] {background:#171A23; border-radius:14px; padding:.8rem 1rem;}
+  /* Look: near-black canvas, thin 1px lines, neon cyan + violet used sparingly for glow.
+     System fonts only (no third-party font request); monospace for small technical labels. */
+  :root {--bg:#06070B; --panel:#0B0D14; --line:#1B2030; --cyan:#00E5FF; --violet:#9D5CFF;
+         --pink:#FF3DCB; --muted:#7C849C; --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;}
+  html, body, [class*="css"] {font-family: -apple-system, "Segoe UI", Inter, Roboto, sans-serif;}
+  .stApp {background: radial-gradient(900px 500px at 85% -10%, rgba(157,92,255,.13), transparent 60%),
+                      radial-gradient(700px 400px at -5% 110%, rgba(0,229,255,.09), transparent 60%), var(--bg);}
+  #MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"] {visibility: hidden; height: 0;}
+  .block-container {padding-top: 1.5rem; max-width: 880px;}
+  h1, h2, h3 {letter-spacing: -0.5px; font-weight: 700;}
+
+  /* login */
+  .hero {text-align:center; padding: 3.2rem 0 1.2rem;}
+  .hero h1 {font-size: 3.4rem; margin-bottom: .4rem; font-weight: 800; letter-spacing: -1.5px;
+            background: linear-gradient(90deg, var(--cyan), var(--violet) 60%, var(--pink));
+            -webkit-background-clip: text; background-clip: text; color: transparent;
+            filter: drop-shadow(0 0 18px rgba(0,229,255,.35));}
+  .hero p {color: var(--muted); font-size:1.02rem; max-width: 33rem; margin: 0 auto;}
+  .feats {display:flex; gap:.5rem; justify-content:center; flex-wrap:wrap; margin: 1.3rem 0 .4rem;}
+  [data-testid="stForm"] {background: var(--panel); border:1px solid var(--line); border-radius:14px; padding:1.4rem;
+                          box-shadow: 0 0 0 1px rgba(0,229,255,.05), 0 20px 60px -20px rgba(0,229,255,.18);}
+  [data-baseweb="tab-highlight"] {background: var(--cyan) !important; box-shadow: 0 0 10px var(--cyan);}
+
+  /* controls */
+  .stButton > button, [data-testid="stFormSubmitButton"] > button {
+      background: transparent; border-radius: 10px; border: 1px solid var(--line); color:#D7DBE8;
+      transition: all .18s ease;}
+  .stButton > button:hover {border-color: var(--cyan); color: var(--cyan);
+      box-shadow: 0 0 14px rgba(0,229,255,.25), inset 0 0 10px rgba(0,229,255,.06);}
+  [data-testid="stFormSubmitButton"] > button[kind^="primary"] {
+      background: linear-gradient(90deg, var(--cyan), #5B8CFF); color:#03121A; border:none; font-weight:700;
+      box-shadow: 0 0 22px rgba(0,229,255,.35);}
+  [data-testid="stFormSubmitButton"] > button[kind^="primary"] p {color:#03121A !important; font-weight:700;}
+  [data-testid="stFormSubmitButton"] > button[kind^="primary"]:hover {box-shadow: 0 0 32px rgba(0,229,255,.55);}
+  input, textarea, [data-baseweb="select"] > div {border-radius: 10px !important; background: #090B11 !important;
+                                                  border-color: var(--line) !important;}
+  input:focus, textarea:focus {box-shadow: 0 0 0 1px var(--cyan), 0 0 14px rgba(0,229,255,.25) !important;}
+  [data-testid="stFileUploaderDropzone"] {border-radius: 12px; border: 1px dashed #2A3350; background: #080A10;}
+  [data-testid="stFileUploaderDropzone"]:hover {border-color: var(--cyan);}
+
+  /* sidebar */
+  [data-testid="stSidebar"] {background: #080A10; border-right: 1px solid var(--line);}
+  .brand {font-size: 1.35rem; font-weight: 800; letter-spacing: -0.5px; color:#fff;
+          text-shadow: 0 0 16px rgba(0,229,255,.55);}
+  .who {color: var(--muted); font-size:.82rem; margin: 0 0 .7rem; font-family: var(--mono);}
+  .quota {display:inline-block; padding:3px 12px; border-radius:999px; font-size:.74rem; font-family: var(--mono);
+          color: var(--cyan); border:1px solid rgba(0,229,255,.35); background: rgba(0,229,255,.06);
+          box-shadow: 0 0 12px rgba(0,229,255,.15); margin-bottom:.6rem;}
+  [data-testid="stSidebar"] h3 {font-size:.72rem; text-transform: uppercase; letter-spacing: .14em; color: var(--muted);
+                                font-weight: 600; font-family: var(--mono); margin-top:.4rem;}
+  [data-testid="stSidebar"] hr {border-color: var(--line);}
+
+  /* chat */
+  .chip {display:inline-block; padding:2px 10px; border-radius:999px; font-size:.74rem; font-family: var(--mono);
+         color:#C9B8FF; background: rgba(157,92,255,.08); border:1px solid rgba(157,92,255,.35); margin:0 6px 6px 0;}
+  div[data-testid="stChatMessage"] {background: var(--panel); border:1px solid var(--line); border-radius: 14px;
+                                    padding:.9rem 1.1rem; margin-bottom:.7rem; border-left: 2px solid var(--violet);}
+  div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+      background: #090C13; border-left: 2px solid var(--cyan);}
+  [data-testid="stChatInput"] {border-radius: 14px; border: 1px solid var(--line);}
+  [data-testid="stChatInput"]:focus-within {border-color: var(--cyan); box-shadow: 0 0 20px rgba(0,229,255,.2);}
+  [data-testid="stExpander"] {border:1px solid var(--line); border-radius:10px; background: #080A10;}
+  .empty {text-align:center; padding: 3.5rem 0 1.2rem;}
+  .empty h2 {font-size: 1.8rem; margin-bottom:.3rem; color:#fff;}
+  .empty p {color: var(--muted); font-family: var(--mono); font-size:.85rem;}
 </style>""", unsafe_allow_html=True)
 
 
@@ -83,7 +138,9 @@ def login_page():
     if st.session_state.pop("clear_cookie", False):
         set_cookie(None)
     st.markdown('<div class="hero"><h1>🧠 Engram</h1><p>Ask your documents. It cites its sources, '
-                'searches the web when they fall short, and remembers you.</p></div>', unsafe_allow_html=True)
+                'searches the web when they fall short, and remembers you.</p>'
+                '<div class="feats"><span class="chip">📄 Cited answers</span><span class="chip">🌐 Web fallback</span>'
+                '<span class="chip">🧠 Remembers you</span><span class="chip">🔒 Private workspaces</span></div></div>', unsafe_allow_html=True)
     _, mid, _ = st.columns([1, 2, 1])
     with mid:
         if os.environ.get("ENGRAM_DEMO_NOTICE"):
@@ -113,12 +170,14 @@ def show_questions_left() -> None:
     """Draw the daily-questions counter into its sidebar placeholder."""
     left = call("GET", "/me", timeout=10).json().get("questions_left")
     if left is not None:
-        st.session_state.left_box.caption(f"Questions left today: {left}")
+        st.session_state.left_box.markdown(f'<span class="quota">⚡ {left} questions left today</span>',
+                                           unsafe_allow_html=True)
 
 
 def sidebar() -> str:
     with st.sidebar:
-        st.markdown(f"### 🧠 Engram\nSigned in as **{st.session_state.username}**")
+        st.markdown(f'<div class="brand">🧠 Engram</div><div class="who">Signed in as '
+                    f'<b>{st.session_state.username}</b></div>', unsafe_allow_html=True)
         # A placeholder, so chat() can refresh the number right after an answer.
         st.session_state.left_box = st.empty()
         show_questions_left()
@@ -221,12 +280,24 @@ def stream_text(text: str):
 def chat(workspace: str) -> None:
     st.title(f"{workspace}")
     st.caption("Ask about your documents, or tell me about yourself.")
+    welcome = st.empty()  # the welcome block; cleared as soon as a question is sent
+    if not st.session_state.messages:
+        with welcome.container():
+            st.markdown('<div class="empty"><h2>What would you like to know?</h2>'
+                        '<p>Upload a document in the sidebar, then try one of these.</p></div>', unsafe_allow_html=True)
+            starters = ["Summarize my documents", "What are the key points?", "Explain the main idea simply"]
+            for col, text in zip(st.columns(len(starters)), starters):
+                if col.button(text, use_container_width=True, key=f"starter-{text}"):
+                    st.session_state.pending = text
+                    st.rerun()
     for m in st.session_state.messages:
         with st.chat_message(m["role"], avatar="🧑" if m["role"] == "user" else "🧠"):
             st.markdown(m["content"])
             if m["role"] == "assistant":
                 show_details(m)
-    if question := st.chat_input("Ask a question..."):
+    # `pending` is a starter button that was clicked: ask it exactly as if it had been typed.
+    if question := st.chat_input("Ask a question...") or st.session_state.pop("pending", None):
+        welcome.empty()
         st.session_state.messages.append({"role": "user", "content": question})
         with st.chat_message("user", avatar="🧑"):
             st.markdown(question)

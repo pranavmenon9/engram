@@ -108,6 +108,13 @@ def test_signup_then_login_flow(app_env):
     assert r.status_code == 200 and c.get("/me", headers={"Authorization": "Bearer " + r.json()["access_token"]}).json()["username"] == "alice"
 
 
+def test_token_for_a_deleted_account_is_rejected_by_me(app_env):
+    """A still-valid token whose account is gone (database reset) must send the user back to login."""
+    c, _ = app_env
+    ghost = create_token("no-such-user-id")
+    assert c.get("/me", headers={"Authorization": "Bearer " + ghost}).status_code == 401
+
+
 def test_two_logged_in_users_never_see_each_others_data(app_env):
     c, llm = app_env
     alice, bob = signup(c, "alice"), signup(c, "bob")

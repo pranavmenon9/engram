@@ -1,6 +1,6 @@
 """The agent: one LangGraph graph whose steps can be switched on and off.
 
-    route? -> (followup: rework the previous answer) | retrieve -> grade? -> (rewrite -> retrieve)? -> generate -> critique? -> answer
+    followup? -> (rework the previous answer) | route? -> retrieve -> grade? -> (rewrite -> retrieve)? -> generate -> critique? -> answer
                               \\-> web search -> generate from web results (labelled) -> answer
 
 The three strategies from the papers are just different switch settings of this one graph, so
@@ -42,6 +42,7 @@ class AgentConfig:
     web: bool = False        # fall back to web search when the documents do not cover it
     memory: bool = False     # recall long-term facts about the user (needs deps.memory)
     history: bool = False    # use recent chat turns to turn a follow-up into a standalone question
+    followup: bool = False   # answer "visualize that" / "explain simpler" from the previous answer, no search
     answer_size: str = "large"  # which model writes the answer when route is off
     top_k: int = 5
     max_rewrites: int = 1
@@ -66,6 +67,7 @@ class AgentDeps:
 
 class State(TypedDict, total=False):
     question: str
+    followup: bool  # set by check_followup: the message only asks to rework the previous answer
     asked: str   # the message exactly as the user typed it (question may be rewritten by contextualize)
     query: str
     user_id: str
@@ -150,23 +152,30 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
                 "trace": [f"history: rewrote the follow-up as {q!r}" if changed else "history: question already standalone"]}
 
     def route(s: State) -> dict:
-        previous = _last_answer(s.get("history"))
-        shown = s.get("asked") or s["question"]
-        if previous:  # let the router see what "that" or "it" could refer to
-            shown = f"Previous answer (start): {previous[:300]}\n\nLatest message: {shown}"
-        out = _json(small.complete(prompts.ROUTE, shown)) or {}
+        out = _json(small.complete(prompts.ROUTE, s["question"])) or {}
         r = out.get("route")
-        if r not in ("chitchat", "simple", "complex", "web", "followup"):
+        if r not in ("chitchat", "simple", "complex", "web"):
             r = "complex"  # unclear: take the most careful path
-        if r == "followup" and not previous:
-            r = "complex"  # nothing to rework yet
-        size = "small" if r in ("chitchat", "simple") else "large"  # a followup also gets the large model
+        size = "small" if r in ("chitchat", "simple") else "large"
         return {"route": r, "size": size, "trace": [f"route: {r} -> {size} model"]}
 
     def chitchat(s: State) -> dict:
         reply = small.complete(prompts.CHITCHAT, s["question"]).strip()
         return {"answer": reply, "found": True, "source": "none", "citations": [], "used": [],
                 "trace": ["chitchat: answered without searching"]}
+
+    def check_followup(s: State) -> dict:
+        """Is this message only asking to rework the previous answer? Skipped (no model call) when the
+        chat has no previous answer, so a first question costs nothing extra."""
+        previous = _last_answer(s.get("history"))
+        if not previous:
+            return {"followup": False}
+        # Show the model the plain text of the answer: the "From a web search" label and [citations] only distract it.
+        plain = re.sub(r"\[[^\]]{1,80}\]", "", previous.removeprefix(prompts.WEB_LABEL))
+        shown = f"Previous answer (start): {plain[:400]}\n\nLatest message: {s.get('asked') or s['question']}"
+        out = _json(small.complete(prompts.FOLLOWUP, shown)) or {}
+        yes = out.get("followup") is True
+        return {"followup": yes, "trace": [f"followup: {'rework the previous answer' if yes else 'a new question'}"]}
 
     def rework(s: State) -> dict:
         """Follow-ups like "visualize that" work on the previous answer: searching again would find
@@ -271,12 +280,13 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
     def route_next(s: State) -> str:
         if s["route"] == "chitchat":
             return "chitchat"
-        if s["route"] == "followup":
-            return "rework"
         return "web_search" if s["route"] == "web" and can_web else "retrieve"
 
+    def followup_next(s: State) -> str:
+        return "rework" if s.get("followup") else "next"
+
     def rework_next(s: State) -> str:
-        return "end" if s["found"] else "retrieve"
+        return "end" if s["found"] else "next"  # needs new facts: carry on with the normal search path
 
     def grade_next(s: State) -> str:
         if s["relevant"]:
@@ -311,19 +321,23 @@ def build_agent(cfg: AgentConfig, deps: AgentDeps):
     g.add_node("generate", generate)
     # Optional first steps, in order: recall memories about the user, rewrite a follow-up question.
     first = "route" if cfg.route else "retrieve"
-    chain = [name for name, on, fn in (("recall", cfg.memory and deps.memory is not None, recall),
-                                       ("contextualize", cfg.history, contextualize)) if on]
+    chain = [name for name, on in (("recall", cfg.memory and deps.memory is not None),
+                                   ("contextualize", cfg.history), ("check_followup", cfg.followup)) if on]
     for name in chain:
-        g.add_node(name, {"recall": recall, "contextualize": contextualize}[name])
+        g.add_node(name, {"recall": recall, "contextualize": contextualize, "check_followup": check_followup}[name])
     steps = ["START"] + chain + [first]
     for a, b in zip(steps, steps[1:]):
+        if a == "check_followup":
+            continue  # wired below: it either reworks the previous answer or carries on to `first`
         g.add_edge(START if a == "START" else a, b)
+    if cfg.followup:
+        g.add_node("rework", rework)
+        g.add_conditional_edges("check_followup", followup_next, {"rework": "rework", "next": first})
+        g.add_conditional_edges("rework", rework_next, {"end": END, "next": first})
     if cfg.route:
         g.add_node("route", route)
         g.add_node("chitchat", chitchat)
-        g.add_node("rework", rework)
-        g.add_conditional_edges("rework", rework_next, {"end": END, "retrieve": "retrieve"})
-        route_targets = {"chitchat": "chitchat", "retrieve": "retrieve", "rework": "rework"}
+        route_targets = {"chitchat": "chitchat", "retrieve": "retrieve"}
         if can_web:
             route_targets["web_search"] = "web_search"
         g.add_conditional_edges("route", route_next, route_targets)
